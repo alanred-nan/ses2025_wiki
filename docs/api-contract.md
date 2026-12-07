@@ -56,7 +56,18 @@ public | internal | admin_only
 |---|---|
 | 未登录 | `public` |
 | `read-only` / `co-creator` | `public` + `internal` |
-| `admin` | 不过滤 |
+| `admin` | 不过滤（`1 = 1`） |
+| 未知/非法角色 | 降级为 `read-only` 处理 |
+
+### 1.3 三种角色定义
+
+| 角色 | 标识 | 一句话 |
+|---|---|---|
+| 管理员 | `admin` | 最高权限：改用户角色、控内容可见性、删违规内容、可见一切 |
+| 共创者 | `co-creator` | 可创建内容，**只能改/删自己的**；可提交反馈 |
+| 只读用户 | `read-only` | 注册默认角色；登录后可读 `internal`，无任何写入 |
+
+> 权限的机器可读唯一来源：`src/permissions.js`（`ROLES` / `ACTIONS` / `PERMISSIONS` / `can()` / `canModifyOwned()` / `visibilityFilter()`）。本文档的矩阵与代码必须一致，改一处即改两处。
 
 写接口收到 `visibility` 的默认值为 `public`；**仅 `admin` 可把内容设为 `admin_only` 或修改已有内容的 `visibility`**（V1.1 `PATCH /api/content/:type/:id/visibility`）。
 
@@ -86,6 +97,32 @@ public | internal | admin_only
 | 500 | `INTERNAL_ERROR` | 服务端错误 |
 
 > 规则：**没登录 → 401；登录了但没权限 → 403；看不到/不存在 → 404。** 前端遇到 401 清 token 并跳登录页。
+
+### 2.2 三种角色权限矩阵（**W1 定稿**）
+
+| 动作（`src/permissions.js` 的 `ACTIONS`） | 未登录 | `read-only` | `co-creator` | `admin` |
+|---|:--:|:--:|:--:|:--:|
+| 读 `public` 内容 | ✅ | ✅ | ✅ | ✅ |
+| 读 `internal` 内容 | ❌ | ✅ | ✅ | ✅ |
+| 读 `admin_only` 内容 | ❌ | ❌ | ❌ | ✅ |
+| 新建内容（新闻/传记/事件） | ❌ | ❌ | ✅ | ✅ |
+| 编辑**自己**的内容（`author_id = 自己`） | ❌ | ❌ | ✅ | ✅ |
+| 编辑**他人**的内容 | ❌ | ❌ | ❌ | ✅ |
+| 删除内容 | ❌ | ❌ | ❌ | ✅ |
+| 改内容可见性（V1.1） | ❌ | ❌ | ❌ | ✅ |
+| 改用户角色（W2） | ❌ | ❌ | ❌ | ✅ |
+| 提交反馈（V1.1） | ❌ | ❌ | ✅ | ✅ |
+| 查看/处理反馈（V1.1） | ❌ | ❌ | ❌ | ✅ |
+
+对应的动作键：`read:public` / `read:internal` / `read:admin_only` / `create:content` / `update:own` / `update:any` / `delete:content` / `manage:visibility` / `manage:roles` / `manage:feedback`。
+
+**实现约束（W2 必须遵守）**
+
+1. 读接口：`visibilityFilter(role)` 拼进 SQL WHERE，占位符绑参，**绝不查全量后前端隐藏**。
+2. 写接口：`requireAuth` → 回查 D1 拿真实 role（不信 JWT 快照）→ `can(role, action)`；非本人且非 admin → `403`（内容不可见时优先 `404`）。
+3. 归属判断统一 `canModifyOwned(role, userId, authorId)`，禁止在 handler 里手写 `role === 'admin'` 比较。
+4. `co-creator` **不能**删除内容（含自己的）—— 删除是 admin 专属（Structure.md §4.2）。
+5. 未知/非法角色 → `normalizeRole()` 降级 `read-only`。
 
 ---
 

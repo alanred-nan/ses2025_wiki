@@ -32,12 +32,14 @@ npm run db:create     # 输出 database_id，回填到 wrangler.toml
 ## 3. 目录结构
 
 ```
-docs/api-contract.md   接口唯一事实来源
+docs/api-contract.md   接口唯一事实来源（含三种角色权限矩阵 §2.2）
 src/index.js           Hono 入口（W1 只有 /api/health）
-public/                静态资源（ASSETS 绑定）
+src/permissions.js     三种角色权限声明的唯一可执行来源（W2 中间件照此实现）
 schema.sql             W1 T4：4 张表一次建对
 scripts/seed-admin.mjs W1 T6：种子 admin
 ```
+
+> 权限改动只改 `src/permissions.js` + 契约 §2.2 两处，不得在 handler 里手写 `role === 'admin'` 判断。
 
 ## 4. 协作规范
 
