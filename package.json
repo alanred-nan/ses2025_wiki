@@ -1,0 +1,22 @@
+{
+  "name": "class-history",
+  "version": "0.1.0",
+  "private": true,
+  "description": "班级历史共同记录平台 —— Cloudflare Workers + D1 + 静态 Assets",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:create": "wrangler d1 create class-history",
+    "db:init": "wrangler d1 execute class-history --local --file=./schema.sql",
+    "db:init:remote": "wrangler d1 execute class-history --remote --file=./schema.sql",
+    "db:tables": "wrangler d1 execute class-history --local --command=\"SELECT name FROM sqlite_master WHERE type='table'\"",
+    "db:list": "wrangler d1 list"
+  },
+  "dependencies": {
+    "hono": "4.13.23"
+  },
+  "devDependencies": {
+    "wrangler": "4.171.0"
+  }
+}
