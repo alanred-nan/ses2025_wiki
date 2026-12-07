@@ -12,8 +12,8 @@
 | 项 | 结论 | 记录时间 |
 |---|---|---|
 | 域名 `alanredclx.top` NS 是否托管在 Cloudflare | ✅ **已托管**。NS = `roman.ns.cloudflare.com`、`grannbo.ns.cloudflare.com`；A 记录已解析到 Cloudflare 边缘 IP（`172.67.149.157` / `104.21.29.187`），即已开代理。**无需改 NS，W5 可直接绑自定义域** | W1 |
-| Cloudflare 账号 / 2FA | ⏳ `wrangler whoami` 显示未登录 → 待 A 执行 `npx wrangler login` 并开启 2FA | W1 |
-| D1 数据库名 / `database_id` | `class-history` / ⏳ **待 A 执行 `npx wrangler login` + `npm run db:create` 后回填 `wrangler.toml`**（`wrangler dev` 本地库已跑通） | W1 |
+| Cloudflare 账号 / 2FA | ✅ `alanred_nan@outlook.com`，Account ID `09d7a466e463a93e89900ba1fa9ab74d`（Wrangler OAuth 已登录） | W1 |
+| D1 数据库名 / `database_id` | `class-history` / `c6355436-ea9e-4ffa-a028-2c97abad7b1b`（region WNAM），已回填 `wrangler.toml` | W1 |
 | Worker 名 | `class-history`（前端 Assets 与 API 同域） | W1 |
 | Wrangler 版本 | `4.171.0`（已固定在 `package.json`） | W1 |
 

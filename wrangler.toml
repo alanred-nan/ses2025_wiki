@@ -15,7 +15,7 @@ binding = "ASSETS"
 [[d1_databases]]
 binding = "DB"
 database_name = "class-history"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "c6355436-ea9e-4ffa-a028-2c97abad7b1b"
 # migrations_dir = "migrations"   # W1 用 schema.sql 直跑，暂不启用 d1 migrations
 
 [observability]
