@@ -1,0 +1,28 @@
+#:schema node_modules/wrangler/config-schema.json
+
+name = "class-history"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+workers_dev = true
+
+# 前端与 API 同域（Structure.md §3）：静态资源走 Assets 绑定，免 CORS。
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+# 绑定名统一为 DB，代码里一律 c.env.DB。
+# database_id 由 `npm run db:create` 输出后回填（W1 T2）。
+[[d1_databases]]
+binding = "DB"
+database_name = "class-history"
+database_id = "00000000-0000-0000-0000-000000000000"
+# migrations_dir = "migrations"   # W1 用 schema.sql 直跑，暂不启用 d1 migrations
+
+[observability]
+enabled = true
+
+# 本地开发变量放 .dev.vars（已在 .gitignore，绝不入库）
+# 生产用：npx wrangler secret put JWT_SECRET
+[vars]
+# 只放非敏感值；敏感值一律走 .dev.vars / secret
+APP_NAME = "class-history"
