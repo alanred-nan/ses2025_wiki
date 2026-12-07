@@ -49,7 +49,7 @@
 
 ### 4.2 权限矩阵
 
-| 操作 | 未登录 | `read-only` | `co-creater` | `admin` |
+| 操作 | 未登录 | `read-only` | `co-creator` | `admin` |
 |---|:--:|:--:|:--:|:--:|
 | 读 `public` 内容 | ✅ | ✅ | ✅ | ✅ |
 | 读 `internal` 内容 | ❌ | ✅ | ✅ | ✅ |
@@ -70,7 +70,7 @@
 1. **操作权（Role）**：这个角色能否执行该动作（写 / 删 / 授权）。
 2. **归属权与可见性（Ownership & Visibility）**：这条数据是否属于他、是否对他可见。
 
-典型组合：`co-creater` 有"编辑"这一动作权，但仅对 `author_id = 自己` 的记录成立。
+典型组合：`co-creator` 有"编辑"这一动作权，但仅对 `author_id = 自己` 的记录成立。
 
 ---
 
@@ -85,7 +85,7 @@ CREATE TABLE users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   email TEXT UNIQUE NOT NULL,
   password_hash TEXT NOT NULL,
-  role TEXT NOT NULL DEFAULT 'read-only', -- 'admin' | 'co-creater' | 'read-only'
+  role TEXT NOT NULL DEFAULT 'read-only', -- 'admin' | 'co-creator' | 'read-only'
   created_at TEXT DEFAULT (datetime('now'))
 );
 ```
@@ -94,7 +94,7 @@ CREATE TABLE users (
 
 所有内容表（`biographies`、`event_records`、`news_events`）统一增加两个字段：
 
-1. **`author_id`**：记录创建者，用于判定 co-creater 是否有权修改。
+1. **`author_id`**：记录创建者，用于判定 co-creator 是否有权修改。
 2. **`visibility`**：可见性枚举 —— `public`（所有人）/ `internal`（登录可见）/ `admin_only`（仅管理员）。
 
 ```sql
@@ -181,7 +181,7 @@ app.put('/api/biographies/:id', requireAuth, async (c) => {
   const article = await c.env.DB.prepare('SELECT author_id FROM biographies WHERE id = ?').bind(id).first()
   if (!article) return c.json({ error: 'Not found' }, 404)
 
-  // 权限判断：管理员可以改任何人的，co-creater 只能改自己的
+  // 权限判断：管理员可以改任何人的，co-creator 只能改自己的
   if (user.role !== 'admin' && article.author_id !== user.id) {
     return c.json({ error: 'Forbidden: You can only edit your own articles' }, 403)
   }
@@ -195,7 +195,7 @@ app.put('/api/biographies/:id', requireAuth, async (c) => {
 可见性必须在 **SQL 层**过滤，绝不能"查全量再在前端隐藏"：
 
 - **未登录**：仅 `visibility = 'public'`
-- **`read-only` / `co-creater`**：`public` + `internal`
+- **`read-only` / `co-creator`**：`public` + `internal`
 - **`admin`**：不加限制
 
 ```javascript
@@ -206,7 +206,7 @@ app.get('/api/biographies', async (c) => {
 
   if (!user) {
     query += "visibility = 'public'"
-  } else if (user.role === 'co-creater' || user.role === 'read-only') {
+  } else if (user.role === 'co-creator' || user.role === 'read-only') {
     // read-only 注册用户可以看到 internal
     query += "visibility IN ('public', 'internal')"
   } // admin 不加限制
@@ -281,7 +281,7 @@ document.getElementById('content').innerHTML = safeHtml;
 - **表结构**：`feedbacks (id, user_id, content, is_resolved, created_at)`
 - **共创者侧**：文章页或独立面板提供简单反馈输入框，提交后落库
 - **管理员侧**：后台列表查看反馈，可标记 `is_resolved = 1`
-- 反馈列表仅 admin 可读，提交需 `requireAuth` 且角色为 `co-creater`/`admin`
+- 反馈列表仅 admin 可读，提交需 `requireAuth` 且角色为 `co-creator`/`admin`
 
 ---
 

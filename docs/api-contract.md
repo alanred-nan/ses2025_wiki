@@ -36,11 +36,13 @@
 ### 1.1 角色标识（**拼写定死，勿改**）
 
 ```
-admin | co-creater | read-only
+admin | co-creator | read-only
 ```
 
-- 共创者统一写作 **`co-creater`**（沿 Structure.md §4.2 / §5.1 的既有拼写）。注意 Structure.md §4.1 表格里有一处写成 `co-creator`，**属于文档笔误，以 `co-creater` 为准**。
-- 数据库 `CHECK` 约束、JWT `role`、前端判断、测试用例**全部使用 `co-creater`**。拼错即 W2 权限体系整体失效。
+- 共创者统一写作 **`co-creator`**（正拼写，W1 定稿）。
+- **变更记录（W1）**：早期 `concept/Structure.md` 多数段落与 `detailed-W1.md` 写成 `co-creater`，现已全仓库统一为 `co-creator`，`concept/` 下的三份文档也已同步修正。
+- 数据库 `CHECK` 约束、JWT `role`、前端判断、测试用例**全部使用 `co-creator`**（小写、连字符）。拼错即 W2 权限体系整体失效。
+- 任何新增代码/文档不得出现 `co-creater`；review 时先 grep 一遍：`grep -rn co-creater . --exclude-dir=node_modules`（应为 0 命中）。
 
 ### 1.2 可见性枚举
 
@@ -53,7 +55,7 @@ public | internal | admin_only
 | 身份 | 可见集合 |
 |---|---|
 | 未登录 | `public` |
-| `read-only` / `co-creater` | `public` + `internal` |
+| `read-only` / `co-creator` | `public` + `internal` |
 | `admin` | 不过滤 |
 
 写接口收到 `visibility` 的默认值为 `public`；**仅 `admin` 可把内容设为 `admin_only` 或修改已有内容的 `visibility`**（V1.1 `PATCH /api/content/:type/:id/visibility`）。
@@ -181,8 +183,8 @@ public | internal | admin_only
 #### `PATCH /api/admin/users/:id/role`
 
 - 鉴权：**是 + `admin`**
-- 请求：`{ "role": "co-creater" }`（`admin` | `co-creater` | `read-only`）
-- 成功 `200`：`{ "user": { "id": 3, "email": "c@d.com", "role": "co-creater", "created_at": "..." } }`
+- 请求：`{ "role": "co-creator" }`（`admin` | `co-creator` | `read-only`）
+- 成功 `200`：`{ "user": { "id": 3, "email": "c@d.com", "role": "co-creator", "created_at": "..." } }`
 - 失败：`400 VALIDATION_ERROR`（角色枚举非法）｜`401`｜`403`（非 admin）｜`404`（用户不存在）｜`409`（拒绝降级最后一个 admin）
 - 附带：`GET /api/admin/users?limit=&offset=`（admin）→ `{ "users": [...], "total": 12 }`
 
@@ -193,7 +195,7 @@ public | internal | admin_only
 | 方法 | 路径 | 鉴权 | 请求 | 响应 |
 |---|---|---|---|---|
 | GET | `/api/news?limit=5&offset=0` | 否（按可见性收窄） | — | `{ "news": [ NewsItem ], "total": 37 }` |
-| POST | `/api/news` | 是 + `co-creater`/`admin` | `{ "time": "...", "location": "", "content": "...", "visibility": "public" }` | `201 { "news": NewsItem }` |
+| POST | `/api/news` | 是 + `co-creator`/`admin` | `{ "time": "...", "location": "", "content": "...", "visibility": "public" }` | `201 { "news": NewsItem }` |
 
 ```json
 // NewsItem
@@ -211,7 +213,7 @@ public | internal | admin_only
 |---|---|---|---|
 | GET | `/api/biographies?limit=&offset=` | 否（按可见性收窄） | `{ "biographies": [ MarkdownDoc ], "total": n }` |
 | GET | `/api/biographies/:id` | 否（不可见 → 404） | `{ "biography": MarkdownDoc }` |
-| POST | `/api/biographies` | 是 + `co-creater`/`admin` | `201 { "biography": MarkdownDoc }`，请求 `{ "title", "content" }` |
+| POST | `/api/biographies` | 是 + `co-creator`/`admin` | `201 { "biography": MarkdownDoc }`，请求 `{ "title", "content" }` |
 | PUT | `/api/biographies/:id` | 是 + 归属校验（本人或 admin） | `200 { "biography": MarkdownDoc }`，请求 `{ "title", "content" }` |
 | GET | `/api/events`、`/api/events/:id` | 同传记 | 键名分别为 `events` / `event` |
 | POST | `/api/events`、`PUT /api/events/:id` | 同传记 | `{ "title", "content" }` |
@@ -233,7 +235,7 @@ public | internal | admin_only
 |---|---|---|
 | PATCH | `/api/content/:type/:id/visibility`（`type` ∈ `news` \| `biographies` \| `events`） | 仅 `admin`，请求 `{ "visibility": "internal" }` |
 | DELETE | `/api/:type/:id`（同 `type` 枚举） | 仅 `admin`，成功 `204` |
-| POST | `/api/feedback` | 是（`co-creater`/`admin`），`{ "content": "..." }` → `201 { "feedback": {...} }` |
+| POST | `/api/feedback` | 是（`co-creator`/`admin`），`{ "content": "..." }` → `201 { "feedback": {...} }` |
 | GET | `/api/feedback?status=open` | 仅 `admin` → `{ "feedbacks": [...], "total": n }` |
 | PATCH | `/api/feedback/:id` | 仅 `admin`，`{ "status": "done" }` |
 
@@ -273,7 +275,7 @@ export function getUser()          // 仅解析 JWT payload → { id, email, rol
 
 | # | 事项 | 状态 |
 |---|---|---|
-| 1 | `co-creater` 拼写 | ✅ 已定死（见 §1.1） |
+| 1 | 角色标识拼写 | ✅ 定为 `co-creator`（见 §1.1）；W1 已把早期 `co-creater` 全仓纠正，SQL/JS 尚未落地，迁移成本为 0 |
 | 2 | `author_id` / `visibility` 是否 `NOT NULL` | ✅ 是（W1 空库，见 `schema.sql`） |
 | 3 | 注册是否直接返回 token | ✅ 否（见 §3.1） |
 | 4 | role 变更是否作废旧 token | ✅ 不作废（W8 用 `token_version` 收口） |

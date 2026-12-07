@@ -44,7 +44,7 @@ scripts/seed-admin.mjs W1 T6：种子 admin
 - `main` 受保护，禁止直接 push，需 PR + 1 人 review。
 - 分支名 `feat/<模块>`：`feat/w1-contract`、`feat/w1-api`、`feat/w1-frontend-shell`。
 - **契约先行**：改接口先改 `docs/api-contract.md` 并在群里 @ 对方，契约未更新不算完成。
-- 角色拼写统一 **`co-creater`**（契约 §1.1）；卡住 45min 即换手/求助。
+- 角色拼写统一 **`co-creator`**（契约 §1.1）；卡住 45min 即换手/求助。
 
 ## 5. 环境备忘
 
