@@ -13,7 +13,7 @@
 |---|---|---|
 | 域名 `alanredclx.top` NS 是否托管在 Cloudflare | ✅ **已托管**。NS = `roman.ns.cloudflare.com`、`grannbo.ns.cloudflare.com`；A 记录已解析到 Cloudflare 边缘 IP（`172.67.149.157` / `104.21.29.187`），即已开代理。**无需改 NS，W5 可直接绑自定义域** | W1 |
 | Cloudflare 账号 / 2FA | ⏳ `wrangler whoami` 显示未登录 → 待 A 执行 `npx wrangler login` 并开启 2FA | W1 |
-| D1 数据库名 / `database_id` | `class-history` / ⏳ **待 A 执行 `npx wrangler login` + `npm run db:create` 后回填 `wrangler.toml`**（`wrangler dev` 本地库已跑通） | W1 |
+| D1 数据库名 / `database_id` | `class-history` / ⏳ **仅本地库已跑通**（`schema.sql` + 种子 admin 已执行）；远程库待 `npx wrangler login` + `npm run db:create` 后回填 `wrangler.toml`，**W5 前必须完成** | W1 |
 | Worker 名 | `class-history`（前端 Assets 与 API 同域） | W1 |
 | Wrangler 版本 | `4.171.0`（已固定在 `package.json`） | W1 |
 
@@ -87,7 +87,9 @@ public | internal | admin_only
 
 ---
 
-## 3. W1 端点（已实现）
+## 3. W1 端点（T5 已实现，已按本文档逐条 curl 验收）
+
+> 验收记录见 §8。全部用例通过：注册 201 / 重复 409 / 密码过短 400 / 登录 200 / 无 token 401 / 篡改 token 401 / 过期 401 / 邮箱不存在与密码错响应完全一致 / 种子 admin `role=admin` / 未知路由 404。
 
 ### 3.1 `POST /api/signup` — 注册
 
@@ -277,4 +279,31 @@ export function getUser()          // 仅解析 JWT payload → { id, email, rol
 | 2 | `author_id` / `visibility` 是否 `NOT NULL` | ✅ 是（W1 空库，见 `schema.sql`） |
 | 3 | 注册是否直接返回 token | ✅ 否（见 §3.1） |
 | 4 | role 变更是否作废旧 token | ✅ 不作废（W8 用 `token_version` 收口） |
-| 5 | 种子 admin 的具体导入方式（SQL + 预计算哈希） | 待 T6 时确认，预计不影响契约 |
+| 5 | 种子 admin 的具体导入方式（SQL + 预计算哈希） | ✅ 已定：`node scripts/seed-admin.mjs` 打印 SQL，或 `node scripts/seed-admin.mjs --run --local` 直接执行；哈希与 API 共用 `src/auth.js` 的 `hashPassword()`，幂等 `ON CONFLICT DO NOTHING` |
+
+---
+
+## 8. W1 验收记录
+
+环境：本地 `wrangler dev`（`class-history` 本地 D1，JWT_SECRET 走 `.dev.vars`）。
+
+| # | 用例 | 期望 | 实测 |
+|---|---|---|---|
+| 1 | `POST /api/signup` 新邮箱 | `201`，`role = read-only` | ✅ 201 |
+| 2 | `POST /api/signup` 邮箱大小写混写 `T1@Example.com` | 存为 `t1@example.com`（trim + 转小写） | ✅ |
+| 3 | `POST /api/signup` 带 `role: "admin"` | 忽略，仍为 `read-only` | ✅（防自我提权） |
+| 4 | `POST /api/signup` 重复邮箱 | `409 CONFLICT` | ✅ |
+| 5 | `POST /api/signup` 密码 < 8 | `400 VALIDATION_ERROR` | ✅ |
+| 6 | `POST /api/signup` 邮箱非法 / body 非 JSON | `400` | ✅ |
+| 7 | `POST /api/login` 正确凭据 | `200` + `token` + `user` | ✅ |
+| 8 | `GET /api/me` 带 token | `200`，回查 D1 | ✅ |
+| 9 | `GET /api/me` 无 token / 无 Bearer 前缀 | `401 UNAUTHORIZED` | ✅ |
+| 10 | `GET /api/me` 篡改签名末位 | `401` | ✅ |
+| 11 | `GET /api/me` 换 `JWT_SECRET` 签的 token | `401` | ✅ |
+| 12 | `GET /api/me` 过期 token | `401` | ✅ |
+| 13 | `GET /api/me` 合法签名但用户已删除 | `401`（非 404） | ✅ `"User not found"` |
+| 14 | `POST /api/login` 密码错 vs 邮箱不存在 | 两响应**完全一致**（防枚举） | ✅ 字节级一致 |
+| 15 | 种子 admin 登录后 `/api/me` | `role = admin` | ✅ |
+| 16 | 未知路由 | `404 NOT_FOUND` | ✅ |
+
+未覆盖（W2 范围，W1 明确不做）：`getVisibilityFilter`、`guardOwnership`。

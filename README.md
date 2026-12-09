@@ -7,7 +7,7 @@ Cloudflare Workers + D1 + 静态 Assets 的单体应用；界面约定见 [`docs
 ```bash
 npm i
 cp .dev.vars.example .dev.vars        # 填 JWT_SECRET 等（Windows: copy）
-npm run db:init                       # 建表（W1 T4 完成后可用）
+npm run db:init                       # 建表
 npm run dev                           # http://127.0.0.1:8787
 curl http://127.0.0.1:8787/api/health # {"ok":true,"db":"ok"}
 ```
@@ -33,11 +33,26 @@ npm run db:create     # 输出 database_id，回填到 wrangler.toml
 
 ```
 docs/api-contract.md   接口唯一事实来源
-src/index.js           Hono 入口（W1 只有 /api/health）
+src/index.js           Hono 入口（/api/health、signup、login、me）
+src/auth.js            PBKDF2 密码哈希 + HS256 JWT + attachUser/requireAuth
+schema.sql             4 张表一次建对（可重复执行，不清数据）
+scripts/seed-admin.mjs 种子 admin（复用 src/auth.js 的 hashPassword）
 public/                静态资源（ASSETS 绑定）
-schema.sql             W1 T4：4 张表一次建对
-scripts/seed-admin.mjs W1 T6：种子 admin
 ```
+
+## 3.1 快速跑通「登录 → 读回」
+
+```bash
+npm i
+cp .dev.vars.example .dev.vars     # Windows: copy .dev.vars.example .dev.vars
+npm run db:init                    # 建 4 张表（--local）
+node scripts/seed-admin.mjs --run --local   # 种子 admin
+npm run dev                        # http://127.0.0.1:8787
+curl http://127.0.0.1:8787/api/health       # {"ok":true,...,"db":"ok"}
+```
+
+完整验收用例（16 条）与结果见 `docs/api-contract.md` §8；
+
 
 ## 4. 协作规范
 
