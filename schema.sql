@@ -81,6 +81,43 @@ CREATE TABLE IF NOT EXISTS event_records (
 CREATE INDEX IF NOT EXISTS idx_event_visibility ON event_records(visibility);
 CREATE INDEX IF NOT EXISTS idx_event_created    ON event_records(created_at DESC);
 
+-- ---------------------------------------------------------------------------
+-- posts —— 讨论区帖子（契约 §4.5）
+--   每人每日限 3 条（UTC+8 换日）；所有登录用户可发；所有人可看。
+--   is_hidden = 1 表示被 admin 部分隐藏，仅 admin 可见。
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS posts (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id    INTEGER NOT NULL REFERENCES users(id),
+  content    TEXT NOT NULL
+             CHECK (length(content) > 0 AND length(content) <= 2000),
+  is_hidden  INTEGER NOT NULL DEFAULT 0 CHECK (is_hidden IN (0,1)),
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- 支撑两个查询：
+--   1) 每日限额：WHERE user_id = ? AND date(created_at,'+8 hours') = date('now','+8 hours')
+--   2) 列表排序：ORDER BY created_at DESC, id DESC
+CREATE INDEX IF NOT EXISTS idx_posts_user_day ON posts(user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_posts_created  ON posts(created_at DESC, id DESC);
+
+-- ---------------------------------------------------------------------------
+-- post_replies —— 讨论区回复（契约 §4.5）
+--   回复不计入每日发帖限额；主帖被隐藏时其回复一并不可见。
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS post_replies (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  post_id    INTEGER NOT NULL REFERENCES posts(id),
+  user_id    INTEGER NOT NULL REFERENCES users(id),
+  content    TEXT NOT NULL
+             CHECK (length(content) > 0 AND length(content) <= 500),
+  is_hidden  INTEGER NOT NULL DEFAULT 0 CHECK (is_hidden IN (0,1)),
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_replies_post    ON post_replies(post_id, created_at, id);
+CREATE INDEX IF NOT EXISTS idx_replies_created ON post_replies(created_at DESC);
+
 -- ============================================================================
 -- 以下表 W1 不建（detailed-W1.md §4.3.5），占位备忘，等到对应周再放开。
 -- ----------------------------------------------------------------------------

@@ -18,6 +18,7 @@ import {
   unauthorizedResponse,
   verifyPassword,
 } from './auth.js'
+import { postsRoutes } from './posts.js'
 
 const app = new Hono()
 
@@ -163,6 +164,9 @@ app.get('/api/me', requireAuth, async (c) => {
 
   return c.json({ user: toPublicUser(row) })
 })
+
+// 讨论区：帖子 + 回复（契约 §4.5）。任意登录用户可写，所有人可读。
+app.route('/api', postsRoutes)
 
 // ---------------------------------------------------------------------------
 // 错误处理

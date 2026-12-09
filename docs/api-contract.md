@@ -68,7 +68,7 @@ public | internal | admin_only
 { "error": { "code": "UNAUTHORIZED", "message": "Invalid email or password" } }
 ```
 
-- `code` 枚举（**封闭集合**）：`VALIDATION_ERROR` | `UNAUTHORIZED` | `FORBIDDEN` | `NOT_FOUND` | `CONFLICT` | `INTERNAL_ERROR`
+- `code` 枚举（**封闭集合**）：`VALIDATION_ERROR` | `UNAUTHORIZED` | `FORBIDDEN` | `NOT_FOUND` | `CONFLICT` | `TOO_MANY_REQUESTS` | `INTERNAL_ERROR`
 - `message` 仅供人读，**前端不得依赖其内容做分支**，一律按 `code` + HTTP 状态码分支。
 - 兜底：未捕获异常 → `500 INTERNAL_ERROR`，`message` 固定 `"Server error"`（不回显堆栈）；未匹配路由 → `404 NOT_FOUND`。
 
@@ -81,6 +81,7 @@ public | internal | admin_only
 | 403 | `FORBIDDEN` | **已登录但越权**（角色不足、非本人内容） |
 | 404 | `NOT_FOUND` | 资源不存在或**对当前身份不可见**（优先 404，避免信息泄露） |
 | 409 | `CONFLICT` | 唯一性冲突（如邮箱已注册） |
+| 429 | `TOO_MANY_REQUESTS` | 触达业务配额（目前仅讨论区的每日发帖上限，见 §4.5） |
 | 500 | `INTERNAL_ERROR` | 服务端错误 |
 
 > 规则：**没登录 → 401；登录了但没权限 → 403；看不到/不存在 → 404。** 前端遇到 401 清 token 并跳登录页。
@@ -241,6 +242,95 @@ public | internal | admin_only
 
 ---
 
+### 4.5 讨论区（帖子 + 回复）
+
+> **状态**：契约已定稿，代码已实现并验收（§9）。
+> **定位**：自主讨论区 —— 类似论坛帖子，但**每人每日发帖限量**，以避免闲聊稀释内容。
+
+#### 4.5.1 业务规则（硬约定）
+
+| # | 规则 |
+|---|---|
+| 1 | **发帖限量**：每用户每日最多 **3 条**（上限常量 `POST_DAILY_LIMIT`）。**回复不计入限额** |
+| 2 | **「日」的定义**：`Asia/Shanghai`（**UTC+8**）的 00:00 为分界。SQL 用 `date(created_at, '+8 hours')`，不用 `localtime`（依赖服务器时区，D1 下不可控） |
+| 3 | **谁能发**：任意登录用户（`read-only` / `co-creater` / `admin` 均可）。未登录 → `401` |
+| 4 | **谁能看**：**所有人**（包括未登录）。列表 `GET /api/posts` 不要求 token |
+| 5 | **部分隐藏**：`admin` 可对**单条帖子或单条回复**置 `is_hidden = 1`。隐藏后：普通用户看不到该条（列表里**整条不返回**，**不是打码**）；`admin` 仍可见并带 `is_hidden: true` |
+| 6 | 被隐藏的**帖子**下所有回复一并不可见（避免"主帖消失但回复飘着"）；被隐藏的**回复**不影响主帖与其它回复 |
+| 7 | 只有 `admin` 能改 `is_hidden`；非 admin 调用 → `403` |
+| 8 | 不做硬删除，不做软删除字段（W1 不需要）；违规内容用 `is_hidden` 处理 |
+
+#### 4.5.2 数据形状
+
+```json
+// Post
+{ "id": 1, "user_id": 3, "author_email": "a@b.com",
+  "content": "今天的话题……", "is_hidden": false,
+  "created_at": "2025-01-01T00:00:00Z",
+  "reply_count": 2,
+  "replies": [ Reply ] }
+
+// Reply
+{ "id": 7, "post_id": 1, "user_id": 4, "author_email": "c@d.com",
+  "content": "同意", "is_hidden": false, "created_at": "..." }
+```
+
+- `author_email` 由服务端 JOIN `users` 得到，客户端传入的同名字段一律忽略。
+- `content` 上限：帖子 **2000** 字符、回复 **500** 字符（超限 `400`）；不可为空。
+- `reply_count` 统计**当前身份可见**的回复数（admin 包含已隐藏的）。
+
+#### 4.5.3 `GET /api/posts?limit=&offset=` — 列表
+
+- 鉴权：**否**（匿名可读）；带 token 时若为 `admin`，响应额外包含已隐藏条目
+- 成功 `200`：
+
+```json
+{
+  "posts": [ Post ],
+  "total": 12,
+  "quota": { "limit": 3, "used": 1, "remaining": 2, "reset_at": "2025-01-02T16:00:00Z" }
+}
+```
+
+- `quota` 的 `used`/`remaining` 是**调用者本人**的今日用量；**未登录时 `quota` 为 `null`**。
+- `reset_at`＝当前 UTC+8 日期的次日 00:00 对应的 UTC 时刻（即北京时间次日 0 点）。
+- 排序：`created_at DESC, id DESC`；`replies` 按 `created_at ASC, id ASC`（讨论按时间正序读）。
+- 分页参数同 §5。
+
+#### 4.5.4 `POST /api/posts` — 发帖
+
+- 鉴权：**是**（任意角色）
+- 请求：`{ "content": "..." }`
+- 成功 `201`：`{ "post": Post, "quota": { ... } }`（返回新 quota 便于前端立即更新剩余次数）
+- 失败：
+  - `400 VALIDATION_ERROR`（`content` 缺失 / 空白 / > 2000 字符）
+  - `401 UNAUTHORIZED`
+  - **`429 TOO_MANY_REQUESTS`**：今日已达 3 条。响应体额外带 `quota`：
+    ```json
+    { "error": { "code": "TOO_MANY_REQUESTS", "message": "Daily post limit reached" },
+      "quota": { "limit": 3, "used": 3, "remaining": 0, "reset_at": "..." } }
+    ```
+- **并发安全**：限额判断与插入必须是**一条原子语句**（`INSERT ... SELECT ... WHERE (SELECT count(*)...) < 3`），禁止"先 SELECT count 再 INSERT"（两个请求同时通过检查会变成 4 条）。`changes === 0` 即视为超限。
+
+#### 4.5.5 `POST /api/posts/:id/replies` — 回复
+
+- 鉴权：**是**（任意角色，**不受每日限额约束**）
+- 请求：`{ "content": "..." }`
+- 成功 `201`：`{ "reply": Reply }`
+- 失败：`400`（空白 / > 500 字符）｜`401`｜`404`（帖子不存在或对当前身份不可见 —— 隐藏帖子下不能回复）
+
+#### 4.5.6 `PATCH /api/posts/:id/hidden` 与 `PATCH /api/replies/:id/hidden` — 部分隐藏
+
+- 鉴权：**是 + `admin`**
+- 请求：`{ "is_hidden": true }`（布尔，必填）
+- 成功 `200`：`{ "post": Post }` / `{ "reply": Reply }`（返回更新后的完整对象）
+- 失败：`400`（`is_hidden` 非布尔）｜`401`｜`403`（非 admin）｜`404`
+- 语义：`true` 隐藏、`false` 恢复。这是**可逆**操作，不丢内容。
+
+#### 4.5.7 错误码补充
+
+`429 TOO_MANY_REQUESTS` 是本项目**唯一**的业务配额错误码，**仅**用于 §4.5.4 的每日发帖上限，不得挪作他用。
+
 ## 5. 分页 / 过滤约定
 
 | 参数 | 类型 | 默认 | 约束 |
@@ -307,3 +397,58 @@ export function getUser()          // 仅解析 JWT payload → { id, email, rol
 | 16 | 未知路由 | `404 NOT_FOUND` | ✅ |
 
 未覆盖（W2 范围，W1 明确不做）：`getVisibilityFilter`、`guardOwnership`。
+
+---
+
+## 9. 讨论区验收记录（§4.5）
+
+环境：本地 `wrangler dev`，3 个账号（`admin` / `alice` / `bob`，后两者 `read-only`）。
+
+### 9.1 发帖与限额
+
+| # | 用例 | 期望 | 实测 |
+|---|---|---|---|
+| 1 | 匿名 `GET /api/posts` | `200`，`quota: null` | ✅ |
+| 2 | 未登录 `POST /api/posts` | `401` | ✅ |
+| 3 | `content` 全空白 / > 2000 字符 | `400` | ✅ |
+| 4 | alice 连发 4 条 | `201, 201, 201, 429` | ✅ |
+| 5 | 429 响应体 | 带 `code` + 完整 `quota` | ✅ `reset_at: 2026-12-09T16:00:00Z`（= 北京 12-10 00:00）|
+| 6 | bob 发帖 | `201`（不受 alice 额度影响） | ✅ |
+| 7 | **并发 10 个发帖请求** | 恰好 3 个 `201`、7 个 `429` | ✅ 3/7，入库恰好 3 条 |
+| 8 | 把已有帖改到前一天后 | 额度释放，`quota.used` 归 0，可再发 | ✅ |
+
+### 9.2 回复
+
+| # | 用例 | 期望 | 实测 |
+|---|---|---|---|
+| 9 | alice 已发满 3 条帖后连回 3 条 | 全部 `201`（回复不计限额） | ✅ |
+| 10 | 回复后 `quota.used` | 仍为 3（不因回复增长） | ✅ |
+| 11 | 回复 > 500 字符 | `400` | ✅ |
+| 12 | 回复不存在的帖 | `404` | ✅ |
+
+### 9.3 部分隐藏（`hidden`）
+
+| # | 用例 | 期望 | 实测 |
+|---|---|---|---|
+| 13 | alice（非 admin）`PATCH /api/posts/:id/hidden` | `403` | ✅ |
+| 14 | bob（非 admin）`PATCH /api/replies/:id/hidden` | `403` | ✅ |
+| 15 | 匿名 `PATCH` | `401` | ✅ |
+| 16 | `is_hidden` 非布尔 | `400` | ✅ |
+| 17 | 隐藏不存在的帖/回复 | `404` | ✅ |
+| 18 | 隐藏单条回复后匿名列表 | 该回复**整条不出现** | ✅ |
+| 19 | 同上，admin 列表 | 仍可见且 `is_hidden: true` | ✅ |
+| 20 | `reply_count` 随身份收窄 | 匿名 3 / admin 4 | ✅ |
+| 21 | 隐藏整条帖子后匿名与 alice 列表 | 不出现，`total` 减 1 | ✅ |
+| 22 | 同上，admin 列表 | 仍可见，`is_hidden: true` | ✅ |
+| 23 | 隐藏帖子下回复 | 普通用户 `404`；admin `201` | ✅ |
+| 24 | 恢复（`is_hidden: false`） | 所有人重新可见，回复数复原 | ✅ |
+
+### 9.4 分页
+
+| # | 用例 | 期望 | 实测 |
+|---|---|---|---|
+| 25 | `limit=2` / `offset=2` | 正确切片，`total` 为全局数 | ✅ |
+| 26 | `limit=abc` | `400` | ✅ |
+| 27 | `limit=999` | `200`，截断为 100 以内 | ✅ |
+
+全程 86 个请求，**0 个 5xx**。
