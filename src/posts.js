@@ -13,6 +13,7 @@
 // ============================================================================
 
 import { Hono } from 'hono'
+import { loadCurrentUser, requireAdmin, requireAuth } from './auth.js'
 
 // ---------------------------------------------------------------------------
 // 常量
@@ -36,8 +37,6 @@ const CST_OFFSET = "'+8 hours'"
 
 const fail = (c, status, code, message) => c.json({ error: { code, message } }, status)
 const validationError = (c, message) => fail(c, 400, 'VALIDATION_ERROR', message)
-
-const isAdmin = (user) => user?.role === 'admin'
 
 /** 读取并校验 content。返回 { value } 或 { error }。 */
 function readContent(body, max) {
@@ -122,8 +121,10 @@ export const postsRoutes = new Hono()
 
 // GET /api/posts?limit=&offset=  —— 列表（匿名可读）
 postsRoutes.get('/posts', async (c) => {
-  const user = c.get('user')
-  const admin = isAdmin(user)
+  // 身份一律从 D1 回查（契约 §4.1）：JWT 的 role 只是签发时快照，
+  // 降权后旧 token 仍带旧角色。若这里读 JWT，被降权的 admin 还能看隐藏内容。
+  const user = await loadCurrentUser(c)
+  const admin = user?.role === 'admin'
 
   // 分页（契约 §5）：limit 默认 20、上限 100；非法 → 400
   const rawLimit = c.req.query('limit')
@@ -184,14 +185,13 @@ postsRoutes.get('/posts', async (c) => {
   return c.json({
     posts: postRows.map((row) => toPost(row, repliesByPost.get(row.id) ?? [])),
     total: Number(total?.n ?? 0),
-    quota: user ? await getQuota(c.env, user.sub) : null,
+    quota: user ? await getQuota(c.env, user.id) : null,
   })
 })
 
 // POST /api/posts —— 发帖（任意登录用户，每日限 3 条）
-postsRoutes.post('/posts', async (c) => {
-  const user = c.get('user')
-  if (!user) return fail(c, 401, 'UNAUTHORIZED', 'Unauthorized')
+postsRoutes.post('/posts', requireAuth, async (c) => {
+  const user = c.get('currentUser')
 
   const body = await readJsonBody(c)
   if (!body) return validationError(c, 'Request body must be a JSON object')
@@ -208,10 +208,10 @@ postsRoutes.post('/posts', async (c) => {
               WHERE user_id = ?1
                 AND date(created_at, ${CST_OFFSET}) = date('now', ${CST_OFFSET})) < ?3`,
   )
-    .bind(user.sub, parsed.value, POST_DAILY_LIMIT)
+    .bind(user.id, parsed.value, POST_DAILY_LIMIT)
     .run()
 
-  const quota = await getQuota(c.env, user.sub)
+  const quota = await getQuota(c.env, user.id)
 
   if (!result?.meta?.changes) {
     // 429 是唯一带附加数据的错误：前端要拿 quota 显示「明天再来」
@@ -233,9 +233,8 @@ postsRoutes.post('/posts', async (c) => {
 })
 
 // POST /api/posts/:id/replies —— 回复（不计入每日限额）
-postsRoutes.post('/posts/:id/replies', async (c) => {
-  const user = c.get('user')
-  if (!user) return fail(c, 401, 'UNAUTHORIZED', 'Unauthorized')
+postsRoutes.post('/posts/:id/replies', requireAuth, async (c) => {
+  const user = c.get('currentUser')
 
   const postId = Number(c.req.param('id'))
   if (!Number.isInteger(postId) || postId <= 0) return validationError(c, 'Invalid post id')
@@ -252,14 +251,14 @@ postsRoutes.post('/posts/:id/replies', async (c) => {
     .bind(postId)
     .first()
   if (!post) return fail(c, 404, 'NOT_FOUND', 'Post not found')
-  if (post.is_hidden === 1 && !isAdmin(user)) {
+  if (post.is_hidden === 1 && user.role !== 'admin') {
     return fail(c, 404, 'NOT_FOUND', 'Post not found')
   }
 
   const result = await c.env.DB.prepare(
     'INSERT INTO post_replies (post_id, user_id, content) VALUES (?, ?, ?)',
   )
-    .bind(postId, user.sub, parsed.value)
+    .bind(postId, user.id, parsed.value)
     .run()
 
   const row = await c.env.DB.prepare(
@@ -276,14 +275,6 @@ postsRoutes.post('/posts/:id/replies', async (c) => {
 // ---------------------------------------------------------------------------
 // PATCH .../hidden —— 部分隐藏（仅 admin）
 // ---------------------------------------------------------------------------
-
-/** 仅 admin 可过的守卫。 */
-async function requireAdmin(c, next) {
-  const user = c.get('user')
-  if (!user) return fail(c, 401, 'UNAUTHORIZED', 'Unauthorized')
-  if (!isAdmin(user)) return fail(c, 403, 'FORBIDDEN', 'Admin access required')
-  await next()
-}
 
 async function readIsHidden(c) {
   const body = await readJsonBody(c)

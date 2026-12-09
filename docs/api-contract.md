@@ -190,7 +190,28 @@ public | internal | admin_only
 - 失败：`400 VALIDATION_ERROR`（角色枚举非法）｜`401`｜`403`（非 admin）｜`404`（用户不存在）｜`409`（拒绝降级最后一个 admin）
 - 附带：`GET /api/admin/users?limit=&offset=`（admin）→ `{ "users": [...], "total": 12 }`
 
-> ⚠️ W2 前必须确认：`role` 是否随 `PATCH` 变更而作废旧 token？W1 结论 = **不作废**（无 `token_version`），因此权限判断一律以 D1 为准。
+**「拒绝降级最后一个 admin」的具体判定**：
+
+- 被改的用户`当前是 `admin`，且新角色**不是** `admin`，且库中 `admin` 总数 **≤ 1** → `409 CONFLICT`，`message: "Cannot demote the last admin"`。
+- 必须用**一条原子语句**判定（`UPDATE ... WHERE role <> 'admin' OR (SELECT count(*) FROM users WHERE role='admin') > 1`），禁止「先查后改」——两个请求同时降级最后两个 admin 会双双成功，系统再无 admin。
+- `changes === 0` 且目标用户存在 → 说明被上述条件拦截 → `409`。
+
+> ⚠️ `role` 变更**不作废旧 token**（无 `token_version`）。因此权限判断一律**以 D1 为准**，JWT 里的 `role` 只用于前端 UI 隐藏与日志。
+
+#### 4.1.1 RBAC 中间件语义（W2 实现，供 W3/W4 复用）
+
+| 工具 | 签名 | 语义 |
+|---|---|---|
+| `ROLE_LEVEL` | `{ 'read-only': 1, 'co-creator': 2, admin: 3 }` | 角色等级，用于「至少某级别」判断 |
+| `normalizeRole(raw)` | `string → role` | 未知/缺失/非字符串 → **降级为 `read-only`**（不抛错）。数据库有 `CHECK` 兜底，但旧数据或外部写入仍可能绕过，故代码层也兜底 |
+| `requireAuth` | 中间件 | 无合法 token → `401` |
+| `requireAdmin` | 中间件 | 未登录 → `401`；已登录非 admin → `403` |
+| `getVisibilityFilter(user)` | → `{ sql, params }` | 未登录 → `visibility = 'public'`；登录非 admin → `visibility IN ('public','internal')`；admin → `1=1`（不过滤）。**必须在 SQL 层过滤**，不得查全量再在前端隐藏 |
+| `guardOwnership(type, id, user)` | → `{ ok }` 或 `{ status, code }` | 先取该行；不存在或对当前身份不可见 → `404`；admin → 放行；否则比对 `author_id === user.sub`，不符 → `403` |
+
+- `type` 枚举：`news` | `biographies` | `events`，映射到 `news_events` / `biographies` / `event_records` 三张表。
+- 权限判断中的用户身份**一律来自 D1 回查**（`/api/me` 与 `requireAdmin` 都回查），不信 JWT 载荷的 `role`。
+- **403 与 404 的取舍**（契约 §2.1）：看不到的行一律 `404`，避免把「存在但无权」暴露成 `403`。因此 `guardOwnership` 的可见性检查要**先于**归属检查。
 
 ### 4.2 W3：新闻（结构化一行一记录）
 
@@ -453,3 +474,68 @@ export function getUser()          // 仅解析 JWT payload → { id, email, rol
 | 27 | `limit=999` | `200`，截断为 100 以内 | ✅ |
 
 全程 86 个请求，**0 个 5xx**。
+
+---
+
+## 10. W2 验收记录（RBAC）
+
+环境：本地 `wrangler dev`，账号 `admin`（id1）/ `ro`（id2, read-only）/ `co`（id3, co-creator）。
+内容：`id1=co/public`、`id2=co/internal`、`id3=co/admin_only`、`id4=ro/public`。
+
+### 10.1 中间件与角色变更
+
+| # | 用例 | 期望 | 实测 |
+|---|---|---|---|
+| 1 | 匿名 `GET /api/admin/users` | `401` | ✅ |
+| 2 | 匿名 `PATCH /api/admin/users/:id/role` | `401` | ✅ |
+| 3 | `read-only` 访问管理端点 | `403` | ✅ |
+| 4 | `read-only` 把自己提升为 `admin` | `403` | ✅ |
+| 5 | `read-only` 隐藏帖子 | `403` | ✅ |
+| 6 | `co-creator` 把自己提升为 `admin` | `403` | ✅ |
+| 7 | `role` 非法值（`superadmin` / `co-creater` / `null` / `123`） | `400` | ✅ 四种全拒 |
+| 8 | 用户不存在 | `404` | ✅ |
+| 9 | 用户 id 非数字 | `400` | ✅ |
+| 10 | **降级最后一个 admin** | `409`，且角色不变 | ✅ `"Cannot demote the last admin"` |
+| 11 | 有 2 个 admin 时降级其中一个 | `200` | ✅ |
+
+### 10.2 并发竞态（最关键）
+
+| # | 场景 | 期望 | 实测 |
+|---|---|---|---|
+| 12 | 3 个 admin 同时互相降级 | 至少留 1 个 admin | ✅ 最终 2 个 |
+| 13 | **仅 2 个 admin，10 个并发降级请求**（5 轮 × 2 目标） | 最终恰好 1 个 admin | ✅ `count = 1`，1 个 200 + 9 个 403 |
+
+> 保护写在 SQL 的 WHERE 里而非「先 count 再 update」，所以并发下不会双双成功。
+
+### 10.3 降权后旧 token 立即失效（以 D1 为准）
+
+| # | 用例 | 期望 | 实测 |
+|---|---|---|---|
+| 14 | `ro` 持 admin token 访问管理端点 | `200` | ✅ |
+| 15 | 把 `ro` 降为 read-only 后，**同一 token** 再访问 | `403` | ✅ |
+| 16 | 同上，`/api/me` | `read-only`（JWT 里仍是 admin） | ✅ |
+| 17 | 降权后同一 token 看不到隐藏帖子 | `false` | ✅ |
+
+### 10.4 可见性与归属工具
+
+`getVisibilityFilter`（纯函数）：
+
+| 身份 | 生成 SQL |
+|---|---|
+| 未登录 | `visibility = 'public'` |
+| `read-only` / `co-creator` | `visibility IN ('public','internal')` |
+| `admin` | `1 = 1` |
+| 脏角色（如 `superadmin`） | 降级为 `visibility IN ('public','internal')` |
+
+`guardOwnership`（写路径守卫，真实数据实测）：
+
+| 内容 | co-creator | admin | read-only |
+|---|---|---|---|
+| 自己的 public | `200` | `200` | `403`（无写权） |
+| 自己的 internal | `200` | `200` | `403` |
+| 自己的 admin_only | `404` | `200` | `404` |
+| **他人的** public | `403` | `200` | `403` |
+
+- `admin_only` 对非 admin 返回 `404` 而非 `403` —— 不泄露「这条内容存在」。
+- `type` 白名单防注入：`users` / `news_events; DROP TABLE users` / `__proto__` / `toString` 全部 `404`。
+- 匿名访问 → `401`。

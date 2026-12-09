@@ -19,6 +19,7 @@ import {
   verifyPassword,
 } from './auth.js'
 import { postsRoutes } from './posts.js'
+import { adminRoutes } from './admin.js'
 
 const app = new Hono()
 
@@ -167,6 +168,11 @@ app.get('/api/me', requireAuth, async (c) => {
 
 // 讨论区：帖子 + 回复（契约 §4.5）。任意登录用户可写，所有人可读。
 app.route('/api', postsRoutes)
+
+// 管理端点：**整段挂载** /api/admin/*（Implementation.md W2「必做」）。
+// admin.js 内部 `use('*', requireAdmin)`，将来在这里新增路由天然受保护，
+// 不会因为某个新路由忘了加守卫而漏成越权入口。
+app.route('/api/admin', adminRoutes)
 
 // ---------------------------------------------------------------------------
 // 错误处理

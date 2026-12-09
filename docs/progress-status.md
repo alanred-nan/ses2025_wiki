@@ -41,6 +41,7 @@
 | **T6** | 种子脚本：插入首个 admin | ⚪ | 0.5h | ✅ **完成** | `scripts/seed-admin.mjs` + `npm run db:seed-admin`；admin 登录后 `/api/me` 返回 `role = admin` |
 | **T7** | 前端空壳：目录、首页、三栏目、fetch 封装 | ⚪ | 2h | ❌ **未开始** | 仅 `public/index.html` 13 行占位。无 `public/js/api.js`、无三栏目页 |
 | **D1** | 讨论区（帖子 + 回复 + 每日限额 + admin 部分隐藏） | 🆕 | 4h | ✅ **完成** | 契约 §4.5 + 验收记录 §9（27 条用例全过）；并发 10 请求恰好 3 条成功；UTC+8 日切正确；隐藏可逆且对普通用户不可见 |
+| **W2** | RBAC 四件套 + 角色变更端点 | 🔴 | 4.5h | ✅ **完成** | `ROLE_LEVEL`/`normalizeRole`/`requireAdmin`/`loadCurrentUser`（D1 回查）；`getVisibilityFilter`/`guardOwnership`；`/api/admin/*` 整段挂载；拒降最后一个 admin 用原子 SQL；10 并发下 admin 数仍为 1 |
 
 **图例**：✅ 完成 · 🟡 部分完成 · ❌ 未开始
 
@@ -93,7 +94,7 @@
 |---|---|---|---|
 | **Remote D1 未创建** | 🟡 中 | `wrangler login` 未做，`database_id` 是占位 | 本地开发不受影响；**W5 前必须完成**。`wrangler login` 常受代理影响，建议改用 `CLOUDFLARE_API_TOKEN` |
 | 前端空壳缺失（T7） | 🟡 中 | `public/js/api.js` 不存在 | W2 的 B 线要写登录页，**契约 §6 已把 `api.js` 形状定死**，直接照做即可；必要时顺延到 W2 前半周 |
-| JWT role 快照与 DB 不同步 | 🟡 中 | 已按契约处理：`/api/me` 及后续所有鉴权一律回查 D1，JWT role 仅用于 UI 隐藏 | W8 用 `token_version` 或短有效期收口 |
+| JWT role 快照与 DB 不同步 | 🟢 低（已解决） | W2 起 `requireAuth`/`requireAdmin`/`loadCurrentUser` 一律回查 D1；实测降权后旧 token 立即 403。`posts.js` 原先读 JWT 的缺陷也一并修掉 | W8 可再加 `token_version` 缩短窗口 |
 | 手写 PBKDF2/JWT 的正确性 | 🟢 低（已消除） | 已用 13 个专项用例验证：篡改末位 / 改 payload 提权 / `alg=none` / 换密钥 / 过期 / 缺 secret 全部拒绝 | 保留为回归用例，W2 改动 `auth.js` 时重跑 |
 | 登录耗时侧信道 | 🟢 低（已缓解） | 用户不存在时也跑一次 PBKDF2 校验，抹平耗时差异 | — |
 | `co-creator` 拼写走偏 | 🟢 低（已消除） | `schema.sql` 的 `CHECK` 会硬性拦下历史旧写法 | 派生新表时复制同一 `CHECK` |
@@ -113,16 +114,17 @@
 
 > 其中第 3 项中「B 查 A」的部分**已完成**（本次验收用例 3 / 与 §8 第 13 条直接覆盖），只剩「A 查 B」，而 B 的代码（T7）尚未存在。
 
-### 5.2 然后进入 W2（RBAC 四件套）—— 现在无阻塞
+### 5.2 W2 已完成 → 下一步 W3（新闻表接通）
 
-A 线可直接开工，`users.role` 与种子 admin 已就位：
+W2 的四件套与管理端点已交付并验收（契约 §10）。下一步：
 
-1. 常量模块 `ROLES` / `ROLE_LEVEL`，未知角色降级 `read-only`（`auth.js` 里已有 `ROLES`，加 `ROLE_LEVEL` 即可）
-2. `requireAdmin` 中间件 + `/api/admin/*` **整段挂载**
-3. `getVisibilityFilter(user)`：未登录→`public`；登录非 admin→`public+internal`；admin→不过滤
-4. `guardOwnership(type, id, user)`：admin 放行，否则比对 `author_id`
+1. **W3 🔴**：`GET /api/news`（用 `getVisibilityFilter` 过滤）、`POST /api/news`（`co-creator`+，强制服务端写 `author_id`）
+2. **W3 🔴**：把 `requireAuth`/`requireAdmin` 挂到 news 全部路由，并复核有无漏挂
+3. **W3 🔴**：首页骨架 + 新闻列表渲染（纯文本，暂不接轮播）
+4. **W3 🔴**：针对 `news_events` 真表复测越权
+5. **T7 前端空壳**（W1 遗留 ⚪）：`public/js/api.js` + 三栏目占位页 —— 可与 W3 一起做
 
-B 线并行：登录/注册页面 + 按角色隐藏写按钮，然后跑 `detailed-W1.md` §8 的越权测试清单。
+> 注意：`getVisibilityFilter` 与 `guardOwnership` 已就绪但**尚无业务路由使用**（目前只经单测与临时端点验证过）。W3 接入 news 是它们的首次真实使用，届时需重新确认没有「工具对了但接线错了」的情况。
 
 ---
 
@@ -131,7 +133,7 @@ B 线并行：登录/注册页面 + 按角色隐藏写按钮，然后跑 `detail
 | 周 | 主题 | 里程碑 | 状态 |
 |---|---|---|---|
 | W1 | 地基与契约 | 有人能登录 | ✅ **🔴 全部达成**（仅剩 T7 前端空壳 ⚪）；另额外交付讨论区 |
-| W2 | RBAC 四件套 | 越权全部被拦截 | ▶️ **可开工，无阻塞**（不可压缩周） |
+| W2 | RBAC 四件套 | 越权全部被拦截 | ✅ **已完成**（越权清单 + 并发竞态全通） |
 | W3 | `news_events` 接通 | 内容可写且带权限 | ⬜ 未开始 |
 | W4 | 两个 Wiki 栏目 + DOMPurify | XSS 被净化 | ⬜ 未开始 |
 | W5 | 上线 | 🚀 对外可用（NS 已就绪；需先补 `wrangler login`） | ⬜ 未开始 |
@@ -162,9 +164,11 @@ ses2025_wiki/
 ├── scripts/
 │   └── seed-admin.mjs         ✅ T6
 └── src/
-    ├── index.js               ✅ T5：/api/health + signup + login + me
-    ├── auth.js                ✅ T5：PBKDF2 + HS256 JWT + attachUser/requireAuth
-    └── posts.js               ✅ D1：讨论区四个端点（列表/发帖/回复/隐藏）
+    ├── index.js               ✅ /api/health + signup + login + me + posts + admin 挂载
+    ├── auth.js                ✅ PBKDF2 + HS256 JWT + ROLE_LEVEL/normalizeRole/requireAuth/requireAdmin/loadCurrentUser
+    ├── rbac.js                ✅ W2：getVisibilityFilter / guardOwnership / CONTENT_TYPES 白名单
+    ├── admin.js               ✅ W2：/api/admin/users 列表 + 角色变更（整段 requireAdmin）
+    └── posts.js               ✅ D1：讨论区四个端点（已改用统一守卫 + D1 回查）
 ```
 
 ### 7.1 本地复现命令

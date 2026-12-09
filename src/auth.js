@@ -21,6 +21,16 @@
 /** 角色枚举，拼写与 schema.sql 的 CHECK 约束、契约 §1.1 逐字一致。 */
 export const ROLES = Object.freeze(['admin', 'co-creator', 'read-only'])
 
+/**
+ * 角色等级（契约 §4.1.1）。用于「至少达到某级别」的判断，
+ * 比逐个枚举比较更不容易写错。
+ */
+export const ROLE_LEVEL = Object.freeze({
+  'read-only': 1,
+  'co-creator': 2,
+  admin: 3,
+})
+
 /** 注册默认角色（契约 §3.1：固定 read-only，忽略请求体里的 role）。 */
 export const DEFAULT_ROLE = 'read-only'
 
@@ -39,6 +49,26 @@ const DEFAULT_TOKEN_TTL_SECONDS = 86_400
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
+
+/**
+ * 把任意值收窄为合法角色，未知值一律降级为 read-only（契约 §4.1.1）。
+ *
+ * 为什么不直接信任数据库的 CHECK：CHECK 只能拦住 INSERT/UPDATE，拦不住
+ * 「用旧 schema 建的库」「手工 ATTACH 导入」「将来被 ALTER 掉的约束」等情况。
+ * 权限判断上的「默认拒绝」比「默认放行」安全得多，所以代码层也兜底。
+ *
+ * @param {unknown} raw
+ * @returns {'admin'|'co-creator'|'read-only'}
+ */
+export function normalizeRole(raw) {
+  return typeof raw === 'string' && Object.hasOwn(ROLE_LEVEL, raw) ? raw : DEFAULT_ROLE
+}
+
+/** 角色是否达到指定等级。未登录（null/undefined）恒为 false。 */
+export function hasRoleAtLeast(user, role) {
+  if (!user) return false
+  return (ROLE_LEVEL[normalizeRole(user.role)] ?? 0) >= (ROLE_LEVEL[role] ?? Infinity)
+}
 
 function bytesToBase64Url(bytes) {
   let binary = ''
@@ -243,11 +273,56 @@ export async function attachUser(c, next) {
 }
 
 /**
- * W1 最小版 requireAuth：只要求「有合法 token」。
- * W2 会升级为 RBAC 四件套之一，**保持同名同签名**，只在内部加逻辑。
+ * 从 D1 回查当前用户。**所有权限判断的唯一可信来源**（契约 §4.1.1）。
+ *
+ * 为什么不直接用 JWT 载荷的 role：role 只是签发时的快照，admin 降权后旧 token
+ * 仍带旧角色直到过期。契约 §4.1 已定：不作废旧 token，因此一律以库为准。
+ *
+ * 同时把数据库里可能存在的脏角色值经 normalizeRole 收窄，
+ * 让下游拿到的 role 一定是三枚举之一。
+ *
+ * @returns {Promise<{id:number,email:string,role:string,created_at:string}|null>}
+ */
+export async function loadCurrentUser(c) {
+  const payload = c.get('user')
+  if (!payload) return null
+  const row = await c.env.DB.prepare(
+    'SELECT id, email, role, created_at FROM users WHERE id = ?',
+  )
+    .bind(payload.sub)
+    .first()
+  if (!row) return null
+  return { ...row, role: normalizeRole(row.role) }
+}
+
+/**
+ * W2 版 requireAuth：要求「有合法 token」**且**用户仍在库中。
+ *
+ * 用户被删除时返回 401 而非 404（不把内部状态暴露成资源语义，契约 §3.3）。
+ * 回查结果缓存到 c.set('currentUser')，同一请求内不重复查库。
  */
 export async function requireAuth(c, next) {
   if (!c.get('user')) return unauthorizedResponse(c)
+  const user = await loadCurrentUser(c)
+  if (!user) return unauthorizedResponse(c, 'User not found')
+  c.set('currentUser', user)
+  await next()
+}
+
+/**
+ * requireAdmin：未登录 → 401；已登录但非 admin → 403（契约 §2.1）。
+ *
+ * 区分 401/403 是有意义的：前者告诉前端「清 token 去登录」，
+ * 后者告诉前端「你登录了，但没这个权限」。
+ */
+export async function requireAdmin(c, next) {
+  if (!c.get('user')) return unauthorizedResponse(c)
+  const user = await loadCurrentUser(c)
+  if (!user) return unauthorizedResponse(c, 'User not found')
+  if (user.role !== 'admin') {
+    return c.json({ error: { code: 'FORBIDDEN', message: 'Admin access required' } }, 403)
+  }
+  c.set('currentUser', user)
   await next()
 }
 
