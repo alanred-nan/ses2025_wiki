@@ -18,7 +18,7 @@
 
 | 文件 | 变更 |
 |---|---|
-| `schema.sql` | **新建**。4 表 + 5 索引，`author_id NOT NULL`、`visibility`/`role` 带 `CHECK`、`co-creater` 拼写逐字对齐；`revisions`/`feedbacks` 留注释占位 |
+| `schema.sql` | **新建**。4 表 + 5 索引，`author_id NOT NULL`、`visibility`/`role` 带 `CHECK`、`co-creator` 拼写逐字对齐；`revisions`/`feedbacks` 留注释占位 |
 | `src/auth.js` | **新建**。PBKDF2-SHA256（100k 迭代）密码哈希、HS256 JWT 签发/校验、`attachUser`（解析失败不中断）、`requireAuth` 最小版 |
 | `src/index.js` | 26 行 → 完整三端点：`/api/signup`、`/api/login`、`/api/me`，统一错误形状 + `onError`/`notFound` |
 | `scripts/seed-admin.mjs` | **新建**。env 读 `SEED_ADMIN_*`，复用 `auth.js` 的哈希，幂等 `ON CONFLICT DO NOTHING`，支持 `--run --local` |
@@ -36,7 +36,7 @@
 | **T1** | 两人一起敲定 API 契约 | 🔴 | 1h | ✅ **完成** | `docs/api-contract.md` 280+ 行：全局约定、错误码封闭枚举、W1 三端点、W2–W4 端点占位、分页约定、`api.js` 前端约定 |
 | **T2** | Cloudflare 账号 / D1 库 / Wrangler / `wrangler dev` + **NS 确认** | 🔴 | 1h | 🟡 **约 85%** | ✅ `wrangler.toml` 已配、wrangler `4.171.0` 固定、本地 `wrangler dev` + 本地 D1 已跑通（`db: ok`）、**NS 已确认托管在 Cloudflare**。❌ **`wrangler login` 未做** → 远程 D1 未创建 → `database_id` 仍是占位（不影响本地，**W5 前必修**） |
 | **T3** | GitHub 仓库 / 目录结构 / `.gitignore` / README | ⚪ | 0.5h | ✅ **完成** | 仓库、`.gitignore`（`.dev.vars` + `seed-admin.sql` 均已排除）、`.dev.vars.example`、README（含 §3.1 快速跑通）、main 保护 + PR 流程 |
-| **T4** | `schema.sql`（4 表一次建对） | 🔴 | 1.5h | ✅ **完成** | 4 表 + 5 索引；重复执行无报错且不清数据；`co-creator` 拼写被 `CHECK` 拦住、`co-creater` 通过；缺 `author_id` 被拒 |
+| **T4** | `schema.sql`（4 表一次建对） | 🔴 | 1.5h | ✅ **完成** | 4 表 + 5 索引；重复执行无报错且不清数据；非法的无连字符写法被 `CHECK` 拦住、`co-creator` 通过；缺 `author_id` 被拒 |
 | **T5** | Hono 骨架：`/api/signup`、`/api/login`、`/api/me` + JWT | 🔴 | 2h | ✅ **完成** | 16 条验收全通过（契约 §8）；含防提权、防枚举、篡改/换密钥/过期/用户不存在全部 401；全程无 5xx |
 | **T6** | 种子脚本：插入首个 admin | ⚪ | 0.5h | ✅ **完成** | `scripts/seed-admin.mjs` + `npm run db:seed-admin`；admin 登录后 `/api/me` 返回 `role = admin` |
 | **T7** | 前端空壳：目录、首页、三栏目、fetch 封装 | ⚪ | 2h | ❌ **未开始** | 仅 `public/index.html` 13 行占位。无 `public/js/api.js`、无三栏目页 |
@@ -63,7 +63,7 @@
 
 | # | 决策 | 结论 | 落在哪 |
 |---|---|---|---|
-| 1 | 角色拼写 | **`co-creater`**（`Structure.md` §4.1 的 `co-creator` 属笔误） | 契约 §1.1；`schema.sql` 的 `CHECK` 必须一致 |
+| 1 | 角色拼写 | **`co-creator`**（带连字符） | 契约 §1.1；`schema.sql` 的 `CHECK` 必须一致 |
 | 2 | `author_id` | **`NOT NULL`**（空库，无存量回填问题） | 契约 §7 #2 |
 | 3 | `visibility` | 枚举 `public` / `internal` / `admin_only`，默认 `public`，加 `CHECK` | 契约 §1.2 |
 | 4 | 可见性收窄 | 未登录 = `public`；登录非 admin = `public + internal`；admin = 不过滤。**必须在 SQL 层做** | 契约 §1.2 / `Structure.md` §7.3 |
@@ -96,7 +96,7 @@
 | JWT role 快照与 DB 不同步 | 🟡 中 | 已按契约处理：`/api/me` 及后续所有鉴权一律回查 D1，JWT role 仅用于 UI 隐藏 | W8 用 `token_version` 或短有效期收口 |
 | 手写 PBKDF2/JWT 的正确性 | 🟢 低（已消除） | 已用 13 个专项用例验证：篡改末位 / 改 payload 提权 / `alg=none` / 换密钥 / 过期 / 缺 secret 全部拒绝 | 保留为回归用例，W2 改动 `auth.js` 时重跑 |
 | 登录耗时侧信道 | 🟢 低（已缓解） | 用户不存在时也跑一次 PBKDF2 校验，抹平耗时差异 | — |
-| `co-creater` 拼写走偏 | 🟢 低（已消除） | `schema.sql` 的 `CHECK` 会硬性拦下 `co-creator` | 派生新表时复制同一 `CHECK` |
+| `co-creator` 拼写走偏 | 🟢 低（已消除） | `schema.sql` 的 `CHECK` 会硬性拦下历史旧写法 | 派生新表时复制同一 `CHECK` |
 | W3 之前的「贪心」 | 🟢 低 | `src/index.js` 仍只有三端点，无任何业务逻辑 | 保持：W2 只加 RBAC 中间件，不加内容表 |
 
 ---

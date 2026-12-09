@@ -7,9 +7,23 @@
 --   1. 一次建对，不留 ALTER —— W1 是空库，author_id / visibility 直接写在
 --      建表语句里（避免 Structure.md §5.2 那种给存量数据补列的迁移路径）。
 --   2. 全部 IF NOT EXISTS —— 可重复执行，且**重复执行不会清数据**。
---   3. 角色拼写统一 co-creater（契约 §1.1，Structure.md §4.1 的
---      co-creator 属笔误）。此拼写与 CHECK 约束务必保持一致，
---      否则 W2 的权限体系会整体失效。
+--   3. 角色拼写统一 co-creator（带连字符，契约 §1.1）。此拼写与 CHECK
+--      约束务必保持一致，否则 W2 的权限体系会整体失效。
+--
+-- ⚠️ 拼写变更说明（co-creater → co-creator）：
+--   早期版本的角色枚举写作 'co-creater'（无连字符），现已全仓统一为
+--   'co-creator'。本文件供**空库**初始化用，无兼容负担；但若某个库是
+--   旧版本建的，其 users 行可能是 'co-creater'，会被下面的 CHECK 拒绝。
+--   SQLite 无法 ALTER 掉 CHECK，需重建表并迁移数据：
+--     BEGIN;
+--       CREATE TABLE users_new (... 与本文件定义相同 ...);
+--       INSERT INTO users_new SELECT id, email, password_hash,
+--         CASE role WHEN 'co-creater' THEN 'co-creator' ELSE role END,
+--         created_at FROM users;
+--       DROP TABLE users; ALTER TABLE users_new RENAME TO users;
+--       CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+--     COMMIT;
+--   截至提交时远程 D1 尚未创建，无存量数据需迁移。
 --
 -- 执行：
 --   本地  npm run db:init          # wrangler d1 execute --local
@@ -24,7 +38,7 @@ CREATE TABLE IF NOT EXISTS users (
   email         TEXT UNIQUE NOT NULL,          -- 服务端统一 trim() + 转小写后写入（契约 §3.1）
   password_hash TEXT NOT NULL,                 -- 格式 pbkdf2$<iter>$<salt_b64>$<hash_b64>
   role          TEXT NOT NULL DEFAULT 'read-only'
-                CHECK (role IN ('admin','co-creater','read-only')),
+                CHECK (role IN ('admin','co-creator','read-only')),
   created_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
 

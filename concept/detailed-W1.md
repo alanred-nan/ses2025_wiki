@@ -270,7 +270,7 @@ CREATE TABLE IF NOT EXISTS users (
   email         TEXT UNIQUE NOT NULL,
   password_hash TEXT NOT NULL,
   role          TEXT NOT NULL DEFAULT 'read-only'
-                CHECK (role IN ('admin','co-creater','read-only')),
+                CHECK (role IN ('admin','co-creator','read-only')),
   created_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
@@ -322,7 +322,7 @@ CREATE INDEX IF NOT EXISTS idx_event_visibility ON event_records(visibility);
 |---|---|---|---|
 | 4.3.1 | `author_id` 是否 `NOT NULL` | **是**（W1 是空库，没有存量回填问题） | 若 `NULL` 则归属校验要额外分支；Structure.md 的 `ALTER` 路径会产生 NULL |
 | 4.3.2 | `role` / `visibility` 是否加 `CHECK` 约束 | **是** | 数据库层兜底；同时 W2 的「未知角色降级 read-only」仍需代码层处理（兼容旧数据/外部写入） |
-| 4.3.3 | 角色拼写 `co-creater` vs `co-creator` | **统一 `co-creater`**（沿文档实现，别"顺手修正"） | 拼写不一致是 W2 权限全部失效的经典原因；写进契约文档 |
+| 4.3.3 | 角色拼写 | **统一 `co-creator`**（带连字符，符合英文构词）。角色枚举仅为 `admin` / `co-creator` / `read-only` 三值，拼写必须与数据库 `CHECK` 约束、JWT 载荷、前端判断逐字一致 | 拼写不一致是 W2 权限全部失效的经典原因；写进契约文档，并由 `schema.sql` 的 `CHECK` 约束兜底 |
 | 4.3.4 | `updated_at` 如何更新 | W1 先不自动更新（`UPDATE` 语句里手工带 `updated_at = datetime('now')`） | 用触发器会增加调试成本，暂不做 |
 | 4.3.5 | `revisions` 与 `feedbacks` 是否 W1 就建 | **不建**（W7/W8 建），但 `schema.sql` 顶部留注释占位 | 保持 W1 极小；不过 `feedbacks` 的 SQL 可在 W3 的 ⚪ 项里先写好（Implementation.md §3 W3） |
 
@@ -341,7 +341,7 @@ npx wrangler d1 execute class-history --local --file=./schema.sql
 
 - `wrangler d1 execute ... --local --command=".tables"` 能看到 4 张表。
 - `PRAGMA table_info(news_events)` 里能看到 `author_id`、`visibility`。
-- B 复核过字段拼写与契约一致（尤其 `co-creater`）。
+- B 复核过字段拼写与契约一致（尤其 `co-creator`）。
 
 ---
 
@@ -570,7 +570,7 @@ Implementation.md §3 W1 的降级周定义：**只做四件 🔴**（契约、�
 |---|---|---|
 | 契约谈得太细，占掉 2h+ | 1h 后还在争论字段命名 | **只定 W1 三端点 + 错误格式 + 命名约定**，W2+ 端点只写「路径 + 鉴权要求」占位，细节留到 W2 对齐时补 |
 | 手写 JWT/PBKDF2 卡住 | 40min 没跑通 | 卡 45min 即换手（Implementation.md §2）；或改用 `hono/jwt`（Hono 自带，不违反「不引入新依赖」精神） |
-| `co-creater` 拼写不一致 | W2 权限全失效 | §4.3.3 当场定死，写进契约与 `schema.sql` 的 `CHECK` |
+| `co-creator` 拼写不一致 | W2 权限全失效 | §4.3.3 当场定死，写进契约与 `schema.sql` 的 `CHECK` |
 | NS 未托管在 Cloudflare | W5 无法绑域名 | W1 就 `dig NS` 确认，不是则当天改（propagation 要时间） |
 | 贪心开始写业务逻辑 | 出现 `GET /api/news` | 守住 §0.2 边界：**W1 不写任何业务逻辑** |
 | W1 就没有降级机制 | 本周实际只有 5h | 按 §9 顺序执行，先报工时再定位「标准/降级周」 |
@@ -623,4 +623,6 @@ Implementation.md §3 W1 的降级周定义：**只做四件 🔴**（契约、�
 
 ## 14. 一句话总结
 
-**W1 不是「写完登录」，而是把「契约、数据、通路、环境」四块地基一次钉死 —— 尤其 `author_id`/`visibility` 与 `co-creater` 的拼写，这两处一旦在 W1 出错，W2–W4 的权限代码会整体返工。**
+**W1 不是「写完登录」，而是把「契约、数据、通路、环境」四块地基一次钉死 —— 尤其 `author_id`/`visibility` 与角色拼写 `co-creator`，这两处一旦在 W1 出错，W2–W4 的权限代码会整体返工。**
+
+> 📌 **拼写约定**：本机构中角色拼写固定为 **`co-creator`**（小写、中间一个连字符）。`concept/`、`docs/api-contract.md`、`schema.sql`、`src/` 均已统一。若在旧分支、旧数据库或旧聊天记录里看到拼写不一致的写法，一律视为过时值，以本文档为准。

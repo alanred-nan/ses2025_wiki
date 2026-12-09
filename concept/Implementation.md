@@ -136,7 +136,7 @@
 
 | 任务 | 负责 | 估时 | 级 |
 |---|---|---|---|
-| 🔴 `news_events` GET（含可见性过滤）/ POST（限 co-creater+，强制写 `author_id`） | A | 1.5h | 🔴 |
+| 🔴 `news_events` GET（含可见性过滤）/ POST（限 co-creator+，强制写 `author_id`） | A | 1.5h | 🔴 |
 | 🔴 把 W2 的中间件挂到 `news_events` 全部路由，并复核"有没有漏挂" | A | 0.5h | 🔴 |
 | 🔴 首页骨架 + 新闻列表渲染（纯文本，暂不接轮播） | B | 1.5h | 🔴 |
 | 🔴 越权测试第二轮：针对 `news_events` 真表复测 | B | 1h | 🔴 |
@@ -145,7 +145,7 @@
 
 **产出物**：`news_events` 完整读写 + 首页列表。
 
-**验收**：co-creater 能发新闻、只读用户发不了、未登录看不到 `internal`。
+**验收**：co-creator 能发新闻、只读用户发不了、未登录看不到 `internal`。
 
 ---
 
@@ -164,7 +164,7 @@
 
 **产出物**：两个 Wiki 栏目可用、净化管线、XSS 用例集与结果记录。
 
-**验收**：XSS 用例集全部被拦截；co-creater 只能改自己的文章；未登录看不到 `internal`。
+**验收**：XSS 用例集全部被拦截；co-creator 只能改自己的文章；未登录看不到 `internal`。
 
 ---
 
@@ -212,7 +212,7 @@
 | 任务 | 负责 | 估时 | 级 |
 |---|---|---|---|
 | 🔴 `feedbacks` 表建表 | A | 0.5h | 🔴 |
-| 🔴 `POST /api/feedback`（co-creater+）、`GET /api/feedback`（admin）、`PATCH /api/feedback/:id`（标记已处理，admin） | A | 1.5h | 🔴 |
+| 🔴 `POST /api/feedback`（co-creator+）、`GET /api/feedback`（admin）、`PATCH /api/feedback/:id`（标记已处理，admin） | A | 1.5h | 🔴 |
 | 🔴 反馈输入框（文章页底部 / 浮动按钮） | B | 1h | 🔴 |
 | 🔴 管理员反馈面板（列表 + 标记已处理） | B | 1.5h | 🔴 |
 | 剩余管理端点：内容删除 `DELETE`、可见性设置 `PATCH .../visibility` + 对应后台 UI | A+B | 2h | ⚪ |

@@ -19,7 +19,7 @@
 // ---------------------------------------------------------------------------
 
 /** 角色枚举，拼写与 schema.sql 的 CHECK 约束、契约 §1.1 逐字一致。 */
-export const ROLES = Object.freeze(['admin', 'co-creater', 'read-only'])
+export const ROLES = Object.freeze(['admin', 'co-creator', 'read-only'])
 
 /** 注册默认角色（契约 §3.1：固定 read-only，忽略请求体里的 role）。 */
 export const DEFAULT_ROLE = 'read-only'
