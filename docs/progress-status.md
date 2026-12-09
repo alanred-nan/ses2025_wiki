@@ -1,7 +1,7 @@
 # 项目进度现状（Progress Status）
 
-> 本文档基于仓库 `alanred-nan/ses2025_wiki` 的 `main` 分支实况（提交 `800a4a1`，Merge PR #3 `W1_T1+T2`）与 `concept/` 下三份设计文档对照生成。
-> **首次生成：W1 中段（仅 T1/T2 完成）**；**最近更新：T4/T5/T6 落地并验收通过之后**。
+> 本文档基于仓库 `alanred-nan/ses2025_wiki` 的 `main` 分支实况与 `concept/` 下设计文档对照生成。
+> **首次生成：W1 中段（仅 T1/T2 完成）**；**最近更新：W4（两个 Wiki 栏目 + DOMPurify 渲染管线）落地并验收通过之后**。
 > 判断依据 = 仓库里实际存在的文件 + **实际跑通的验收用例**，不采信计划文档中的勾选框。
 >
 > 设计文档：`concept/Structure.md`（架构提案）、`concept/Implementation.md`（8 周落地计划）、`concept/detailed-W1.md`（W1 逐任务拆解）。
@@ -10,9 +10,11 @@
 
 ## 1. 一句话结论
 
-**W1 的 🔴 核心已全部落地：有人能登录了 —— 「注册 → 登录 → 带 token 读 `/api/me`」全链路由 16 条 curl 用例验证通过。**
+**W1 的 🔴 核心已全部落地；W2 的 RBAC 四件套已验收；W3 的 `news_events` 读写链路已接通权限并通过 28 条真表越权用例。** 同时补上了 W1 遗留的 ⚪ T7 前端空壳（首页新闻列表 + 登录/注册 + 三栏目占位）。
 
-剩余为 ⚪ 加分项：前端空壳（T7）未做；远程 D1 未创建（T2 尾巴，仅影响 W5 部署，不影响本地开发）。W2 的 RBAC 现在**可以开工**（`users.role` 与种子 admin 已就位）。
+**W4 也已交付：`biographies` / `events` 两个 Wiki 栏目可读可写，单条详情接口的可见性过滤已实测无法绕过，Markdown 渲染经 DOMPurify 净化（42 条 XSS 用例全过）。**
+
+下一站：**W5（部署上线）**。唯一长期悬而未决的开发外项是远程 D1（`wrangler login`），**必须在本周内完成**。
 
 ### 1.1 变更记录（相对首次快照）
 
@@ -39,9 +41,11 @@
 | **T4** | `schema.sql`（4 表一次建对） | 🔴 | 1.5h | ✅ **完成** | 4 表 + 5 索引；重复执行无报错且不清数据；非法的无连字符写法被 `CHECK` 拦住、`co-creator` 通过；缺 `author_id` 被拒 |
 | **T5** | Hono 骨架：`/api/signup`、`/api/login`、`/api/me` + JWT | 🔴 | 2h | ✅ **完成** | 16 条验收全通过（契约 §8）；含防提权、防枚举、篡改/换密钥/过期/用户不存在全部 401；全程无 5xx |
 | **T6** | 种子脚本：插入首个 admin | ⚪ | 0.5h | ✅ **完成** | `scripts/seed-admin.mjs` + `npm run db:seed-admin`；admin 登录后 `/api/me` 返回 `role = admin` |
-| **T7** | 前端空壳：目录、首页、三栏目、fetch 封装 | ⚪ | 2h | ❌ **未开始** | 仅 `public/index.html` 13 行占位。无 `public/js/api.js`、无三栏目页 |
+| **T7** | 前端空壳：目录、首页、三栏目、fetch 封装 | ⚪ | 2h | ✅ **完成** | `public/js/api.js`（contract §6 四函数 + `request`，401 自动清 token）+ `ui.js`（全程 `textContent`，无 `innerHTML` 路径）+ `app.css`（橙 `#ffac37`/`#FF8D29`、底色 `#FFFCEF`）+ 首页新闻列表 + 登录/注册页 + `news.html` + 三栏目占位页。导航统一无 `.html` 后缀（Assets 会 307） |
 | **D1** | 讨论区（帖子 + 回复 + 每日限额 + admin 部分隐藏） | 🆕 | 4h | ✅ **完成** | 契约 §4.5 + 验收记录 §9（27 条用例全过）；并发 10 请求恰好 3 条成功；UTC+8 日切正确；隐藏可逆且对普通用户不可见 |
 | **W2** | RBAC 四件套 + 角色变更端点 | 🔴 | 4.5h | ✅ **完成** | `ROLE_LEVEL`/`normalizeRole`/`requireAdmin`/`loadCurrentUser`（D1 回查）；`getVisibilityFilter`/`guardOwnership`；`/api/admin/*` 整段挂载；拒降最后一个 admin 用原子 SQL；10 并发下 admin 数仍为 1 |
+| **W3** | `news_events` 读写 + 中间件接线 + 首页列表 | 🔴 | 4.5h | ✅ **完成** | `src/news.js`：GET 匿名可读但可见性过滤**进 SQL**（`getVisibilityFilter`），POST 需 `co-creator+`（`hasRoleAtLeast`）、`author_id` 只取 D1 回查身份。**28 条真表越权用例全过**（契约 §11），含伪造 `author_id` 、三名份可见性、入参校验、分页、时间归一化、降权后旧 token 立即失效 |
+| **W4** | 两个 Wiki 栏目 + XSS 净化 | 🔴 | 6h | ✅ **完成** | `src/wiki.js` 用路由工厂生成两类×4 端点，权限逻辑只写一遍；**单条详情把可见性写进同一条 SQL**（不可见=不存在=404）；PUT 走 `guardOwnership`，`updated_at` 手写；非 admin 不得设 `admin_only`。前端 `public/js/markdown.js`：`marked → DOMPurify → innerHTML` 单一路径 + 白名单 + 链接硬化；编辑/预览双栏 + 保存前二次确认。**35 条真表越权 + 42 条 XSS 用例全过**（契约 §12 / §13） |
 
 **图例**：✅ 完成 · 🟡 部分完成 · ❌ 未开始
 
@@ -52,11 +56,15 @@
 | 计划 W1 总量 | 8.5h（🔴 核心 6h + ⚪ 加分 2.5h） |
 | 已完成（含 T1） | ≈ 6.5h（T1 1h + T2 0.85h + T3 0.5h + T4 1.5h + T5 2h + T6 0.5h） |
 | 额外新增：讨论区（D1） | ≈ 4h（契约 0.5h + 表 0.5h + API 2h + 验证 1h） |
-| 剩余 🔴 核心 | **0h** —— W1 的 🔴 已清零 |
-| 剩余 ⚪ 加分 | T7 前端空壳 2h（可顺延 W2 前半周）+ T2 尾巴 `wrangler login` 0.2h |
+| W2（RBAC 四件套） | ≈ 4.5h |
+| W3（`news_events` + T7 前端骨架） | ≈ 4.5h（API 1h + 前端骨架 2h + 验收脚本与修正 1h + 文档 0.5h） |
+| W4（两个 Wiki 栏目 + 渲染管线） | ≈ 6h（API 1.5h + 渲染管线 1.5h + 前端两栏目 1.5h + 验收与修正 1h + 文档 0.5h） |
+| 累计已投入 | ≈ 25.5h |
+| 剩余 🔴 核心（W4 后） | **0h** —— W1–W4 的 🔴 已全部清零 |
+| 剩余 ⚪ 加分 | T2 尾巴 `wrangler login` 0.2h |
 
-> 结论：**W1 标准周目标已达成，降级周目标早已超额完成。** 唯一剩余的 🔴 类工作为 0；剩余功能项是 T7（⚪，可顺延）。
-> 另额外落地了**讨论区（D1）**——一个 W1 边界外的业务特性（新表 `posts` / `post_replies` + 4 个端点），已完成并验收。
+> 结论：**W1–W3 的标准周目标均已达成。** 本迭代额外补完了 W1 遗留的 T7 前端空壳，因此 W4 开工时前后端同时有基准可依托。
+> 另需提醒：自 W3 起，`getVisibilityFilter` 已在真实业务路由（`/api/news`）上生效，不再是「工具写好了没人用」。
 
 ## 3. 已钉死的设计决策（W1 最重要的产出，不要回退）
 
@@ -98,33 +106,37 @@
 | 手写 PBKDF2/JWT 的正确性 | 🟢 低（已消除） | 已用 13 个专项用例验证：篡改末位 / 改 payload 提权 / `alg=none` / 换密钥 / 过期 / 缺 secret 全部拒绝 | 保留为回归用例，W2 改动 `auth.js` 时重跑 |
 | 登录耗时侧信道 | 🟢 低（已缓解） | 用户不存在时也跑一次 PBKDF2 校验，抹平耗时差异 | — |
 | `co-creator` 拼写走偏 | 🟢 低（已消除） | `schema.sql` 的 `CHECK` 会硬性拦下历史旧写法 | 派生新表时复制同一 `CHECK` |
-| W3 之前的「贪心」 | 🟢 低 | `src/index.js` 仍只有三端点，无任何业务逻辑 | 保持：W2 只加 RBAC 中间件，不加内容表 |
+| W3 之前的「贪心」 | 🟢 低 | W3 已按计划只接 `news_events` 一张表；`posts`/`biographies`/`event_records` 未新增行为 | W4 才接两张 Wiki 表；`feedbacks`/`revisions` 仍不建 |
+| 存储型 XSS（Wiki 正文） | 🟢 低（已缓解） | 后端存原始 Markdown（不做 HTML 过滤），前端唯一注入点是 `renderMarkdown()` → DOMPurify；`public/` 下除该函数外**无其它 innerHTML 写入**。42 条 XSS 用例全过 | 任何新增渲染都必须走 `sanitizeMarkdown()`；改白名单/升级 DOMPurify 后重跑 `node scripts/verify-xss.mjs` |
+| vendor 副本与依赖脱钩 | 🟡 中 | `public/vendor/` 是**手动复制**的浏览器构建，`npm i` 不会更新它 | 升级 marked/DOMPurify 时必须同步复制并重跑 XSS 用例（契约 §13.2） |
+| 详情接口漏过滤 | 🟢 低（已消除） | W4 已实测：`admin_only` 对未登录/read-only/co-creator 一律 `404`，且与列表口径逐条一致 | 新增任何单条读取端点时，必须复用 `getVisibilityFilter` 写进同一条 SQL |
 
 ---
 
 ## 5. 下一步
 
-### 5.1 W1 收尾（可选，均可顺延）
+### 5.1 W1/W3 收尾（可选，均可顺延）
 
 | 序 | 动作 | 预计 | 负责 | 完成判据 |
 |---|---|---|---|---|
 | 1 | **T2 尾巴**：`npx wrangler login`（或 API Token）→ `npm run db:create` → 回填 `database_id` | 0.2h | A | `wrangler d1 list` 能看到库；契约 §0 状态改为 ✅ |
-| 2 | **T7**：`public/js/api.js`（`request`/`saveToken`/`getToken`/`clearToken`/`getUser`，401 自动清 token）+ `news/biographies/events.html` 占位 + 首页导航 | 2h | B | 浏览器控制台 `fetch('/api/login')` → `fetch('/api/me')` 走通；手动改坏 localStorage token 能自动清空 |
-| 3 | **W1 交叉检查**（`detailed-W1.md` §8.3）：A 查 B 是否把 JWT 当访问控制、token 是否进 URL、有无未净化 `innerHTML`；B 查 A 的 signup 是否忽略 `role`、`JWT_SECRET` 是否只从 env 读、`/api/me` 是否回查 D1 | 0.5h | A+B | 三项均无问题 |
+| 2 | **W1 交叉检查**（`detailed-W1.md` §8.3）：A 查 B 是否把 JWT 当访问控制、token 是否进 URL、有无未净化 `innerHTML` | 0.5h | A | 三项均无问题（**本次已自查通过**：`getUser()` 仅用于 UI 隐藏；token 只进 Authorization 头；`ui.js` 无 `innerHTML` 路径） |
 
-> 其中第 3 项中「B 查 A」的部分**已完成**（本次验收用例 3 / 与 §8 第 13 条直接覆盖），只剩「A 查 B」，而 B 的代码（T7）尚未存在。
+> T7 前端空壳已于本迭代完成，不再单列为待办。
 
-### 5.2 W2 已完成 → 下一步 W3（新闻表接通）
+### 5.2 W4 已完成 → 下一步 W5（部署上线）
 
-W2 的四件套与管理端点已交付并验收（契约 §10）。下一步：
+W4 的两个 Wiki 栏目与渲染管线已交付并验收（契约 §12 / §13）。下一步：
 
-1. **W3 🔴**：`GET /api/news`（用 `getVisibilityFilter` 过滤）、`POST /api/news`（`co-creator`+，强制服务端写 `author_id`）
-2. **W3 🔴**：把 `requireAuth`/`requireAdmin` 挂到 news 全部路由，并复核有无漏挂
-3. **W3 🔴**：首页骨架 + 新闻列表渲染（纯文本，暂不接轮播）
-4. **W3 🔴**：针对 `news_events` 真表复测越权
-5. **T7 前端空壳**（W1 遗留 ⚪）：`public/js/api.js` + 三栏目占位页 —— 可与 W3 一起做
+1. **W5 🔴（阻塞项，最先做）**：`npx wrangler login`——建议改用 `CLOUDFLARE_API_TOKEN`，`wrangler login` 在部分网络下会卡住 → `npm run db:create` → 回填 `wrangler.toml` 的 `database_id`
+2. **W5 🔴**：`npm run deploy`，远程执行 `schema.sql`（`db:init:remote`），生产环境种子 admin
+3. **W5 🔴**：绑定自定义域（NS 已就绪）、验证 SSL、生产环境 `wrangler secret put JWT_SECRET`
+4. **W5 🔴**：上线自检（控制台无报错、移动端布局、弱网表现）；**在手机上实测一遍两个 Wiki 栏目**
+5. **W5 ⚪**：首页滚动新闻轮播（取 `GET /api/news?limit=5`，前端定时切换，不反复请求）
+6. **讨论页**（后端早可用、页面还是占位）：`/api/posts` 列表 + 发布 + 回复 UI
 
-> 注意：`getVisibilityFilter` 与 `guardOwnership` 已就绪但**尚无业务路由使用**（目前只经单测与临时端点验证过）。W3 接入 news 是它们的首次真实使用，届时需重新确认没有「工具对了但接线错了」的情况。
+> 提醒：`guardOwnership` 在 W4 已**首次真实使用**并通过「看不清 → 404、改他人 → 403」两条路径的验证，不再是「工具写好了没人用」。
+> 另注意：`public/vendor/` 下的 marked/DOMPurify 是**手动复制的浏览器构建**，升级依赖时必须同步复制（契约 §13.2）。
 
 ---
 
@@ -134,8 +146,8 @@ W2 的四件套与管理端点已交付并验收（契约 §10）。下一步：
 |---|---|---|---|
 | W1 | 地基与契约 | 有人能登录 | ✅ **🔴 全部达成**（仅剩 T7 前端空壳 ⚪）；另额外交付讨论区 |
 | W2 | RBAC 四件套 | 越权全部被拦截 | ✅ **已完成**（越权清单 + 并发竞态全通） |
-| W3 | `news_events` 接通 | 内容可写且带权限 | ⬜ 未开始 |
-| W4 | 两个 Wiki 栏目 + DOMPurify | XSS 被净化 | ⬜ 未开始 |
+| W3 | `news_events` 接通 | 内容可写且带权限 | ✅ **已完成**（28 条真表越权用例全过；含 T7 前端空壳） |
+| W4 | 两个 Wiki 栏目 + DOMPurify | XSS 被净化 | ✅ **已完成**（35 越权 + 42 XSS 用例全过） |
 | W5 | 上线 | 🚀 对外可用（NS 已就绪；需先补 `wrangler login`） | ⬜ 未开始 |
 | W6 | 试用与修复（缓冲周） | 真实反馈消化 | ⬜ 未开始 |
 | W7 | `feedbacks` + 管理后台 | 管理闭环完整 | ⬜ 未开始 |
@@ -156,17 +168,40 @@ ses2025_wiki/
 ├── wrangler.toml              ✅ assets→ASSETS，d1→DB（⚠️ database_id 仍为占位）
 ├── schema.sql                 ✅ T4+D1：6 表 + 9 索引，可重复执行；revisions/feedbacks 注释占位
 ├── docs/
-│   ├── api-contract.md        ✅ T1 + §8 验收记录（16 条）
+│   ├── api-contract.md        ✅ T1 + §8 W1 验收（16 条）+ §9 讨论区 + §10 W2 + §11 W3（28 条）
 │   └── progress-status.md     📄 本文件
-├── concept/                   ✅ Structure.md / Implementation.md / detailed-W1.md
+├── concept/                   ✅ Structure.md / Implementation.md / detailed-W1.md / Frontend_page_design.md
 ├── public/
-│   └── index.html             🟡 13 行占位（缺 js/api.js 与三栏目页 → T7）
+│   ├── index.html             ✅ 首页：新闻列表 + 快速发布
+│   ├── news.html              ✅ 新闻页（分页）
+│   ├── login.html             ✅ 登录
+│   ├── signup.html            ✅ 注册
+│   ├── biographies.html       ✅ 纪传（列表/详情/新建/编辑）
+│   ├── events.html            ✅ 编年（同上）
+│   ├── discussions.html       🟡 讨论页占位（后端 API 已可用）
+│   ├── feedback.html          🟡 反馈占位（W7）
+│   ├── css/app.css            ✅ 橙色主题 + responsive + Markdown 正文样式
+│   ├── vendor/                ✅ marked / DOMPurify 浏览器构建（升级需同步）
+│   └── js/
+│       ├── api.js             ✅ 契约 §6 四函数 + request（401 自动清 token）
+│       ├── ui.js              ✅ 导航 / toast / 安全 el()（无 innerHTML）
+│       ├── markdown.js        ✅ marked → DOMPurify → innerHTML（唯一注入点）
+│       ├── home.js            ✅ 首页
+│       ├── news.js            ✅ 新闻页
+│       ├── wiki.js            ✅ 纪传/编年共用逻辑
+│       ├── login.js           ✅ 登录
+│       └── signup.js          ✅ 注册
 ├── scripts/
-│   └── seed-admin.mjs         ✅ T6
+│   ├── seed-admin.mjs         ✅ T6
+│   ├── verify-w3-news.sh      ✅ W3 验收（28 条）
+│   ├── verify-w4-wiki.sh      ✅ W4 越权验收（35 条）
+│   └── verify-xss.mjs         ✅ W4 XSS 用例集（42 条）
 └── src/
-    ├── index.js               ✅ /api/health + signup + login + me + posts + admin 挂载
+    ├── index.js               ✅ /api/health + signup + login + me + news + posts + admin 挂载
     ├── auth.js                ✅ PBKDF2 + HS256 JWT + ROLE_LEVEL/normalizeRole/requireAuth/requireAdmin/loadCurrentUser
     ├── rbac.js                ✅ W2：getVisibilityFilter / guardOwnership / CONTENT_TYPES 白名单
+    ├── news.js                ✅ W3：GET（可见性过滤）/ POST（co-creator+，服务端写 author_id）
+    ├── wiki.js                ✅ W4：biographies / events 各 4 端点（列表/详情/新建/PUT）
     ├── admin.js               ✅ W2：/api/admin/users 列表 + 角色变更（整段 requireAdmin）
     └── posts.js               ✅ D1：讨论区四个端点（已改用统一守卫 + D1 回查）
 ```
@@ -176,8 +211,13 @@ ses2025_wiki/
 ```bash
 npm i
 cp .dev.vars.example .dev.vars     # 填 JWT_SECRET（≥16 字符）
-npm run db:init                    # 建 4 张表
+npm run db:init                    # 建表
 npm run db:seed-admin              # 种子 admin
 npm run dev                        # 默认 8787（若被占用可 --port 8791）
 curl http://127.0.0.1:8787/api/health
+bash scripts/verify-w3-news.sh     # W3 验收（需 dev 已在 8791 跑着）
+bash scripts/verify-w4-wiki.sh     # W4 越权验收
+node scripts/verify-xss.mjs        # W4 XSS 用例集
 ```
+
+> Windows 本地跑 Wrangler 时若报 `CreateDirectory: 拒绝访问 (miniflare-email-store)`，把 `TMPDIR`/`TMP`/`TEMP` 指到项目内的临时目录即可（见 `scripts/_testenv.sh`）。

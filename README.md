@@ -32,13 +32,22 @@ npm run db:create     # 输出 database_id，回填到 wrangler.toml
 ## 3. 目录结构
 
 ```
-docs/api-contract.md   接口唯一事实来源
-src/index.js           Hono 入口（/api/health、signup、login、me）
-src/auth.js            PBKDF2 密码哈希 + HS256 JWT + attachUser/requireAuth
+docs/api-contract.md   接口唯一事实来源（含 §8–§13 验收记录）
+src/index.js           Hono 入口（/api/health、signup、login、me、news、biographies、events、posts、admin）
+src/auth.js            PBKDF2 密码哈希 + HS256 JWT + attachUser/requireAuth/requireAdmin
+src/rbac.js            可见性过滤 + 归属校验收（getVisibilityFilter / guardOwnership）
+src/news.js            新闻事件：GET（可见性过滤）/ POST（co-creator+）
+src/wiki.js            纪传 / 编年：列表、详情、新建、PUT（含详情接口的可见性过滤）
 src/posts.js           讨论区：帖子 + 回复 + 每日限额 + admin 部分隐藏
+src/admin.js           /api/admin/* 整段 requireAdmin：用户列表 + 角色变更
 schema.sql             6 张表一次建对（可重复执行，不清数据）
 scripts/seed-admin.mjs 种子 admin（复用 src/auth.js 的 hashPassword）
-public/                静态资源（ASSETS 绑定）
+scripts/verify-w3-news.sh   W3 验收（28 条真表越权）
+scripts/verify-w4-wiki.sh   W4 越权验收（35 条）
+scripts/verify-xss.mjs      W4 XSS 用例集（42 条）
+public/                静态资源（ASSETS 绑定）：首页 / 新闻 / 纪传 / 编年 / 登录 / 注册 / 讨论 / 反馈
+public/js/markdown.js  Markdown 渲染管线（marked → DOMPurify），全站唯一 HTML 注入点
+public/vendor/         marked / DOMPurify 浏览器构建（升级依赖时需手动同步）
 ```
 
 ## 3.1 快速跑通「登录 → 读回」
@@ -52,15 +61,27 @@ npm run dev                        # http://127.0.0.1:8787
 curl http://127.0.0.1:8787/api/health       # {"ok":true,...,"db":"ok"}
 ```
 
-完整验收用例（16 条）与结果见 `docs/api-contract.md` §8；
+完整验收用例与结果见 `docs/api-contract.md` §8（W1）、§9（讨论区）、§10（W2）、§11（W3）、§12（W4 越权）、§13（W4 渲染管线）；
 
+验收脚本可一键重跑（需 dev 已在 8791 端口跑着）：
 
-## 4. 协作规范
+```bash
+bash scripts/verify-w3-news.sh   # W3：news_events 越权（28 条）
+bash scripts/verify-w4-wiki.sh   # W4：biographies / events 越权（35 条）
+node scripts/verify-xss.mjs      # W4：XSS 用例集（42 条，不需要 dev）
+```
 
-- `main` 受保护，禁止直接 push，需 PR + 1 人 review。
-- 分支名 `feat/<模块>`：`feat/w1-contract`、`feat/w1-api`、`feat/w1-frontend-shell`。
-- **契约先行**：改接口先改 `docs/api-contract.md` 并在群里 @ 对方，契约未更新不算完成。
-- 角色拼写统一 **`co-creator`**（契约 §1.1）；卡住 45min 即换手/求助。
+## 4. Markdown 渲染约定
+
+Wiki 正文存的是**原始 Markdown**，后端不做 HTML 过滤。净化在前端完成：
+
+```text
+原始 Markdown ──marked.parse──▶ 不可信 HTML ──DOMPurify.sanitize──▶ 安全 HTML
+```
+
+- 全站唯一注入点是 `public/js/markdown.js` 的 `renderMarkdown()`；不要绕过它直接写 `innerHTML`。
+- `public/vendor/` 下的 marked / DOMPurify 是手动复制的浏览器构建，**升级依赖时必须同步复制**并重跑 `node scripts/verify-xss.mjs`。
+
 
 ## 5. 环境备忘
 

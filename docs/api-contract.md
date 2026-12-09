@@ -213,7 +213,7 @@ public | internal | admin_only
 - 权限判断中的用户身份**一律来自 D1 回查**（`/api/me` 与 `requireAdmin` 都回查），不信 JWT 载荷的 `role`。
 - **403 与 404 的取舍**（契约 §2.1）：看不到的行一律 `404`，避免把「存在但无权」暴露成 `403`。因此 `guardOwnership` 的可见性检查要**先于**归属检查。
 
-### 4.2 W3：新闻（结构化一行一记录）
+### 4.2 W3：新闻（结构化一行一记录）✅ 已实现（`src/news.js`，验收记录见 §11）
 
 | 方法 | 路径 | 鉴权 | 请求 | 响应 |
 |---|---|---|---|---|
@@ -226,11 +226,12 @@ public | internal | admin_only
   "author_id": 2, "author_email": "a@b.com", "visibility": "public", "created_at": "..." }
 ```
 
-- `author_id` **由服务端从 JWT 取，忽略请求体中的同名字段**。
-- `content` 上限 5000 字符；`time` 必须是 ISO 8601；`location` 可空。
+- `author_id` **由服务端从 D1 回查到的 `currentUser` 取，忽略请求体中的同名字段**（§11.2 已实测伪造无效）。
+- `content` 上限 5000 字符；`time` 必须是 ISO 8601（服务端归一化为 UTC `...Z`，纯数字字符串一律拒绝）；`location` 可空、上限 200；`visibility` 缺省 `public`。
+- 未登录只能拿到 `public`；登录非 admin 为 `public + internal`；`admin` 不过滤。`total` 与列表用同一套过滤条件。
 - 失败：`400`｜`401`｜`403`（`read-only` 尝试写入）｜`500`。
 
-### 4.3 W4：传记 / 事件记录（整篇 Markdown，PUT 全覆盖）
+### 4.3 W4：传记 / 事件记录（整篇 Markdown，PUT 全覆盖）✅ 已实现（`src/wiki.js`，验收记录见 §12）
 
 | 方法 | 路径 | 鉴权 | 说明 |
 |---|---|---|---|
@@ -250,7 +251,12 @@ public | internal | admin_only
 
 - **PUT 整篇覆盖**，不做字段级 patch；服务端在 `UPDATE` 时手写 `updated_at = datetime('now')`（W1 决策，不用触发器）。
 - `content` 上限 100000 字符（超限 `400`）；`title` 1–200 字符。
+- **列表不带 `content`**，避免一页拉回上百篇 Markdown；取全文走单条详情。
+- **单条详情也必须按可见性过滤**（与列表同一套规则）：不可见与不存在返回**完全相同的 `404`**，不泄露「内容存在但你看不到」。
+- `author_id` 只取服务端回查身份，请求体同名字段被忽略。
+- `PUT` 不传 `visibility` 时**保持原值**（避免普通编辑者意外改变可读范围）；**非 admin 不得把内容设为 `admin_only`**（`403`，最小权限收口）。
 - 失败：`400`｜`401`｜`403`（非本人且非 admin）｜`404`（不存在或不可见）。
+- 存储的是**原始 Markdown**，后端不做 HTML 过滤；净化在前端渲染管线（`marked → DOMPurify`）完成，见 §13。
 
 ### 4.4 V1.1 占位（W6+）
 
@@ -539,3 +545,207 @@ export function getUser()          // 仅解析 JWT payload → { id, email, rol
 - `admin_only` 对非 admin 返回 `404` 而非 `403` —— 不泄露「这条内容存在」。
 - `type` 白名单防注入：`users` / `news_events; DROP TABLE users` / `__proto__` / `toString` 全部 `404`。
 - 匿名访问 → `401`。
+
+---
+
+## 11. W3 验收记录（`news_events` 真表越权）
+
+> 验收脚本：`scripts/verify-w3-news.sh`（可重复运行，每次自动新建测试账号）。
+> 环境：本地 `wrangler dev` + 本地 D1，脚本 **28 条用例全部通过**。
+> 覆盖的是**真实路由 + 真实表 + 真实中间件**，不是单测桩。
+
+### 11.1 写权限（POST /api/news）
+
+| 用例 | 期望 | 结果 |
+|---|---|---|
+| 未登录发新闻 | `401` | ✅ |
+| `read-only` 发新闻 | `403` | ✅ |
+| `co-creator` 发 `public` | `201` | ✅ |
+| `co-creator` 发 `internal` | `201` | ✅ |
+| `admin` 发 `admin_only` | `201` | ✅ |
+| `admin` 发 `public` | `201` | ✅ |
+
+### 11.2 `author_id` 伪造（最关键的回退项）
+
+| 用例 | 期望 | 结果 |
+|---|---|---|
+| `co-creator`（id=3）请求体带 `author_id: 1` | 落库为 `3`（服务端忽略请求体） | ✅ `author_id=3` |
+
+> 若这里取了请求体的 `author_id`，任何人都能冒名发帖，`guardOwnership` 的归属校验会被完全绕开。
+
+### 11.3 可见性过滤（GET /api/news，SQL 层）
+
+| 身份 | 期望可见 `visibility` | 结果 |
+|---|---|---|
+| 未登录 | 仅 `public` | ✅ `public` |
+| `read-only` | `public` + `internal` | ✅ |
+| `co-creator` | `public` + `internal` | ✅ |
+| `admin` | 全部（含 `admin_only`） | ✅ |
+| 未登录响应正文中是否出现 `admin_only` 内容 | **否**（数据根本没发出） | ✅ 0 处 |
+
+`total` 与列表用**同一套过滤条件**，不会出现「总数 7 但只列出 3 条」的信息泄露。
+
+### 11.4 入参校验（POST /api/news）
+
+| 用例 | 期望 | 结果 |
+|---|---|---|
+| 非法 `time`（`not-a-date`） | `400` | ✅ |
+| 纯数字 `time`（`12345`，`new Date` 会误解析为公元 123 年） | `400` | ✅ |
+| 缺 `content` / 全空白 `content` | `400` | ✅ |
+| `content` 5001 字符（上限 5000） | `400` | ✅ |
+| 非法 `visibility` 枚举 | `400` | ✅ |
+| 非 JSON body / 数组 body | `400` | ✅ |
+
+### 11.5 分页与时间归一化
+
+| 用例 | 期望 | 结果 |
+|---|---|---|
+| `limit=abc` | `400` | ✅ |
+| `limit=2` | 返回 2 条 | ✅ |
+| `offset` 超过 `total` | 空列表 | ✅ |
+| `time = 2025-05-01T08:00:00+08:00` | 归一化为 `2025-05-01T00:00:00.000Z` | ✅ |
+
+### 11.6 降权后旧 token 立即失去可见性（以 D1 为准）
+
+| 用例 | 期望 | 结果 |
+|---|---|---|
+| 某用户被设为 `admin` 后可看到 `admin_only` | 可见 | ✅ |
+| 随后被降为 `co-creator`，**用未变的旧 token** 再读 `/api/news` | 立刻看不到 `admin_only` | ✅ |
+| 同一旧 token 访问 `/api/admin/*` | `403` | ✅ |
+
+> 这是 `getVisibilityFilter` 必须基于 **D1 回查身份**（`loadCurrentUser`）而非 JWT 载荷的直接证据：JWT 里的 `role` 仍是 `admin`，但过滤已按新角色执行。
+
+### 11.7 前端（T7 空壳）
+
+| 检查 | 结果 |
+|---|---|
+| `/`、`/news`、`/login`、`/signup`、`/biographies`、`/events`、`/discussions`、`/feedback` 均 `200` | ✅ |
+| `public/js/api.js` 的 JWT 解析（含 UTF-8 邮箱）正确 | ✅ |
+| 过期 token 被 `getUser()` 自动清理 | ✅ |
+| 坏 token 不抛异常 | ✅ |
+| 新闻正文走 `textContent`（`el()` 无 `innerHTML` 路径），XSS 载荷按纯文本呈现 | ✅ |
+
+> 新闻正文在本周为**纯文本**渲染；Markdown + DOMPurify 管线属 W4 范围，届时需重跑 XSS 用例集。
+
+---
+
+## 12. W4 验收记录（`biographies` / `events` 真表越权）
+
+> 验收脚本：`scripts/verify-w4-wiki.sh`（每次自动新建测试账号，可重复运行）。
+> 环境：本地 `wrangler dev` + 本地 D1；**35 条用例全部通过**。
+> 覆盖真实路由、真表、真实中间件，不含桩。
+
+### 12.1 写权限（POST）
+
+| 用例 | 期望 | 结果 |
+|---|---|---|
+| 未登录建纪传 | `401` | ✅ |
+| `read-only` 建纪传 | `403` | ✅ |
+| `co-creator` 建 `public` 纪传 / 编年 | `201` | ✅ |
+
+### 12.2 `author_id` 伪造
+
+| 用例 | 期望 | 结果 |
+|---|---|---|
+| 请求体带 `author_id: 1` | 落库为本人 id | ✅ |
+
+### 12.3 **详情接口绕过检查**（W4 最关键的一条）
+
+> 只过滤列表、不过滤详情，是最容易发生的漏洞：攻击者直接 `GET /api/biographies/<id>` 就能读到 `admin_only`。
+
+| 身份 | 读 `admin_only` 详情 | 读 `internal` 详情 |
+|---|---|---|
+| 未登录 | `404` ✅ | `404` ✅ |
+| `read-only` | `404` ✅ | `200` ✅ |
+| `co-creator` | `404` ✅ | `200` ✅ |
+| `admin` | `200` ✅ | `200` ✅ |
+
+### 12.4 列表可见性
+
+| 身份 | 期望可见 | 结果 |
+|---|---|---|
+| 未登录 | 仅 `public` | ✅ |
+| `read-only` / `co-creator` | `public + internal` | ✅ |
+| `admin` | 全部 | ✅ |
+
+### 12.5 列表与详情的口径一致性
+
+自动遍历「未登录列表里的每一条」，逐条匿名请求其详情：**全部 200 且全部为 `public`**，不存在「列表看得见、详情打不开」或「列表看不见、详情却能打开」的矛盾。✅
+
+### 12.6 归属校验（PUT）
+
+| 用例 | 期望 | 结果 |
+|---|---|---|
+| 另一 co-creator 改他人文章 | `403` | ✅ |
+| `read-only` 改文章 | `403` | ✅ |
+| 未登录改文章 | `401` | ✅ |
+| `admin` 改他人文章 | `200` | ✅ |
+| 本人改自己的文章 | `200` | ✅ |
+| PUT 后 `title` 被整篇覆盖（中文保真） | 新值 | ✅ |
+| PUT 后 `updated_at` 变化 | 由 `datetime('now')` 写入 | ✅ |
+
+### 12.7 越权提权收口
+
+| 用例 | 期望 | 结果 |
+|---|---|---|
+| `co-creator` 把文章设为 `admin_only` | `403` | ✅ |
+| `admin` 设为 `admin_only` | `200` | ✅ |
+
+### 12.8 入参校验
+
+缺 `title` / `title` 全空白 / `title` 201 字符 / 非法 `visibility` / 非 JSON / `limit=abc` → 全部 `400`；非法 id（`abc`）与不存在的 id → `404`。✅
+
+### 12.9 降权后旧 token 立即失去可见性
+
+某用户 `admin` 时能读 `admin_only` 详情（`200`）；被降为 `co-creator` 后，**用未变的旧 token** 再读同一篇 → `404`。✅
+
+---
+
+## 13. 前端渲染管线约定（`public/js/markdown.js`）
+
+```text
+原始 Markdown ──marked.parse──▶ 不可信 HTML ──DOMPurify.sanitize──▶ 安全 HTML ──▶ innerHTML
+```
+
+**三条铁律**（违反即等于存储型 XSS）：
+
+1. **只走这一条路**。正文是任何 co-creator 都能写的内容；任何绕过 `sanitizeMarkdown()` 直接 `innerHTML` 的写法都是漏洞。
+2. **白名单**：`ALLOWED_TAGS` / `ALLOWED_ATTR` 收窄到 Markdown 常规产出的集合；`FORBID_TAGS` 额外禁掉 `script`/`style`/`iframe`/`object`/`embed`/`form`/`input`/`link`/`meta`/`base`。
+3. **链接硬化**：协议白名单（`http`/`https`/`mailto`），净化后再补 `target="_blank"` 与 `rel="noopener noreferrer"`；图片加 `referrerpolicy="no-referrer"` 与 `loading="lazy"`。
+
+### 13.1 XSS 用例集结果（`scripts/verify-xss.mjs`，**42 条全过**）
+
+用 jsdom 造真实 DOM，跑真实管线：
+
+| 类别 | 载荷示例 | 结果 |
+|---|---|---|
+| 原始 HTML 注入 | `<script>`、`<img onerror>`、`<svg/onload>`、`<iframe>`、`<object>`、`<embed>`、`<form>`、`<base>`、`<meta>`、`<link>`、`<style>` | 全部被剥离 ✅ |
+| 协议注入 | `href="javascript:"`（含大小写混写）、`data:text/html`、`vbscript:`、`img src="javascript:"` | 属性被移除 ✅ |
+| Markdown 语法注入 | `[x](javascript:)`、`![x](data:text/html,...)`、`[x](vbscript:)` | 全部被净化 ✅ |
+| 变异向量 | `<math><mtext><script>`、`style="background:url(javascript:)"` | 全部被剥离 ✅ |
+| 代码块转义 | 代码块/缩进代码块里的 `<script>` | 以转义文本呈现，无真实标签 ✅ |
+| 执行痕迹 | 渲染后检查 `dom.window.__pwned` | 始终 `undefined` ✅ |
+| **正常内容不被过度净化** | 标题/粗体/斜体/行内代码/列表/引用/表格/https 链接 | 全部保留 ✅ |
+
+> 注意：正文里**作为纯文本**出现的 `javascript:` 字样（例如被转义成无 `href` 的 `<a>javascript:...</a>`）是无害的；断言只检查**属性值**里的危险协议。
+
+### 13.2 第三方库与 vendor 目录
+
+- `marked@18.4.1` + `dompurify@3.5.1`，版本在 `package.json` 中**锁定**。
+- Cloudflare Assets 只发布 `public/` 下的文件，因此两者的**浏览器 ESM 构建**被复制到 `public/vendor/`：
+  - `public/vendor/marked.esm.js` ← `node_modules/marked/lib/marked.esm.js`
+  - `public/vendor/purify.es.mjs` ← `node_modules/dompurify/dist/purify.es.mjs`
+- **升级依赖时必须同步复制这两个文件**，否则前端用的仍是旧版本。
+
+### 13.3 前端路由（静态托管约束）
+
+Cloudflare Assets 是纯静态托管，`/biographies/123` 这类子路径**没有对应文件会 404**，因此栏目内路由用 query string：
+
+| 路径 | 含义 |
+|---|---|
+| `/biographies` | 列表 |
+| `/biographies?new=1` | 新建 |
+| `/biographies?id=123` | 详情 |
+| `/biographies?id=123&edit=1` | 编辑 |
+
+`events` 同理。

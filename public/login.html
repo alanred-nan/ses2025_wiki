@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>登录 · 班级历史共同记录平台</title>
+    <link rel="stylesheet" href="/css/app.css" />
+  </head>
+  <body>
+    <header id="nav"></header>
+    <main>
+      <h1>登录</h1>
+      <p class="muted">还没有账号？<a href="/signup.html">注册</a></p>
+
+      <form id="login-form" class="card" style="max-width: 420px" novalidate>
+        <div class="field">
+          <label for="email">邮箱</label>
+          <input id="email" name="email" type="email" autocomplete="username" required />
+          <div class="field-error" id="email-error"></div>
+        </div>
+        <div class="field">
+          <label for="password">密码</label>
+          <input id="password" name="password" type="password" autocomplete="current-password" required />
+          <div class="field-error" id="password-error"></div>
+        </div>
+        <button class="btn" type="submit" id="submit">登录</button>
+      </form>
+    </main>
+    <script type="module" src="/js/login.js"></script>
+  </body>
+</html>
