@@ -1,11 +1,14 @@
 // ============================================================================
 // src/index.js —— Hono 入口
 //
-// 依据：concept/detailed-W1.md §5、docs/api-contract.md §3
+// 依据：concept/detailed-W1.md §5、docs/api-contract.md §3 / §4.2 / §4.5
 //
-// W1 边界（detailed-W1.md §0.2）：**只搭通路，不写任何业务逻辑**。
-// 本文件只有：探活 + signup/login/me 三端点 + 全局错误处理。
-// 新闻 / 传记 / 事件记录在 W3/W4；RBAC 四件套在 W2。
+// 已实现范围：
+//   W1  探活 + signup/login/me 三端点 + 全局错误处理
+//   W2  RBAC 四件套（auth.js）+ /api/admin/* 整段挂载（admin.js）
+//   D1  讨论区（posts.js）
+//   W3  新闻事件（news.js），传记 / 事件记录在 W4
+//   W4  两个 Wiki 栏目 biographies / events（wiki.js）
 // ============================================================================
 
 import { Hono } from 'hono'
@@ -20,6 +23,8 @@ import {
 } from './auth.js'
 import { postsRoutes } from './posts.js'
 import { adminRoutes } from './admin.js'
+import { newsRoutes } from './news.js'
+import { wikiRoutes } from './wiki.js'
 
 const app = new Hono()
 
@@ -165,6 +170,14 @@ app.get('/api/me', requireAuth, async (c) => {
 
   return c.json({ user: toPublicUser(row) })
 })
+
+// 新闻事件（契约 §4.2）。匿名可读（按可见性过滤），co-creator+ 可写。
+// 两条路由的鉴权都在 news.js 内部：GET 匿名、POST 走 requireAuth + 角色判断。
+app.route('/api', newsRoutes)
+
+// 两个 Wiki 栏目（契约 §4.3）：biographies / events。
+// 列表与**单条详情**都带可见性过滤，写路径走 guardOwnership。
+app.route('/api', wikiRoutes)
 
 // 讨论区：帖子 + 回复（契约 §4.5）。任意登录用户可写，所有人可读。
 app.route('/api', postsRoutes)

@@ -12,12 +12,18 @@
     "db:init:remote": "wrangler d1 execute class-history --remote --file=./schema.sql",
     "db:tables": "wrangler d1 execute class-history --local --command=\"SELECT name FROM sqlite_master WHERE type='table'\"",
     "db:seed-admin": "node scripts/seed-admin.mjs --run --local",
-    "db:list": "wrangler d1 list"
+    "db:list": "wrangler d1 list",
+    "verify:w3": "bash scripts/verify-w3-news.sh",
+    "verify:w4": "bash scripts/verify-w4-wiki.sh",
+    "verify:xss": "node scripts/verify-xss.mjs"
   },
   "dependencies": {
-    "hono": "4.13.23"
+    "dompurify": "3.5.1",
+    "hono": "4.13.23",
+    "marked": "18.4.1"
   },
   "devDependencies": {
+    "jsdom": "31.0.1",
     "wrangler": "4.171.0"
   },
   "allowScripts": {
