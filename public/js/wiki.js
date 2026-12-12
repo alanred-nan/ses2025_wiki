@@ -125,7 +125,10 @@ function renderEditor(initial) {
   // 若原文是 admin_only 但当前用户不是 admin（理论上普通用户读不到），兜底为 public
   visSelect.value = visOptions.some(([v]) => v === currentVisibility) ? currentVisibility : 'public'
 
-  const preview = el('div', { class: 'md-preview' })
+  // 预览容器必须同时带 md-body：Markdown 元素的排版样式（h1/p/blockquote/ul…）
+  // 全部挂在 .md-body 下，只写 md-preview 的话里面的标签会套上浏览器默认样式，
+  // 看起来像“渲染错了”（标题偏小、段落无间距、引用无色条）。
+  const preview = el('div', { class: 'md-preview md-body' })
   const renderPreview = () => renderMarkdown(preview, contentInput.value)
   renderPreview()
   contentInput.addEventListener('input', renderPreview)
