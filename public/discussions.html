@@ -9,15 +9,30 @@
   <body>
     <header id="nav"></header>
     <main>
-      <h1>讨论</h1>
-      <div id="placeholder"></div>
+      <div class="list-head">
+        <h1>讨论</h1>
+        <span id="quota" class="muted small"></span>
+      </div>
+
+      <!-- 发帖区：未登录时由 JS 隐藏内部字段并插入登录引导（不销毁表单） -->
+      <section id="composer" class="card">
+        <div class="field">
+          <label for="post-content">说点什么…</label>
+          <textarea
+            id="post-content"
+            rows="4"
+            maxlength="2000"
+            placeholder="分享今天的事、提问、或者随便聊聊（每条最多 2000 字）"
+          ></textarea>
+          <div id="post-counter" class="counter">0 / 2000</div>
+        </div>
+        <div class="actions">
+          <button id="post-submit" class="btn" type="button">发布</button>
+        </div>
+      </section>
+
+      <div id="post-list"></div>
     </main>
-    <script type="module">
-      import { renderNav, emptyState } from '/js/ui.js'
-      renderNav()
-      document.getElementById('placeholder').replaceChildren(
-        emptyState('本页尚未上线 —— 后端已可用（/api/posts），页面在 W4 补齐'),
-      )
-    </script>
+    <script type="module" src="/js/discussions.js"></script>
   </body>
 </html>

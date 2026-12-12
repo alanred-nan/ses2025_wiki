@@ -126,6 +126,8 @@ export async function request(path, { method = 'GET', body, auth = true } = {}) 
       status: res.status,
       code: err.code ?? 'HTTP_ERROR',
       message: err.message ?? `请求失败（${res.status}）`,
+      // 契约 §4.5.4：429 的响应体额外带 quota（今日额度），调用方需要它
+      quota: data?.quota,
     }
   }
 

@@ -258,15 +258,31 @@ public | internal | admin_only
 - 失败：`400`｜`401`｜`403`（非本人且非 admin）｜`404`（不存在或不可见）。
 - 存储的是**原始 Markdown**，后端不做 HTML 过滤；净化在前端渲染管线（`marked → DOMPurify`）完成，见 §13。
 
-### 4.4 V1.1 占位（W6+）
+### 4.4 删除与可见性修改（W6 已实现删除）
 
-| 方法 | 路径 | 鉴权 |
-|---|---|---|
-| PATCH | `/api/content/:type/:id/visibility`（`type` ∈ `news` \| `biographies` \| `events`） | 仅 `admin`，请求 `{ "visibility": "internal" }` |
-| DELETE | `/api/:type/:id`（同 `type` 枚举） | 仅 `admin`，成功 `204` |
-| POST | `/api/feedback` | 是（`co-creator`/`admin`），`{ "content": "..." }` → `201 { "feedback": {...} }` |
-| GET | `/api/feedback?status=open` | 仅 `admin` → `{ "feedbacks": [...], "total": n }` |
-| PATCH | `/api/feedback/:id` | 仅 `admin`，`{ "status": "done" }` |
+| 方法 | 路径 | 鉴权 | 成功 |
+|---|---|---|---|
+| DELETE | `/api/news/:id` | 本人或 `admin`（且 ≥ `co-creator`） | `204` |
+| DELETE | `/api/biographies/:id` | 同上 | `204` |
+| DELETE | `/api/events/:id` | 同上 | `204` |
+| DELETE | `/api/posts/:id` | 本人或 `admin` | `204`（**软删除**） |
+| DELETE | `/api/replies/:id` | 本人或 `admin` | `204`（**软删除**） |
+| PATCH | `/api/content/:type/:id/visibility`（`type` ∈ `news` \| `biographies` \| `events`） | 仅 `admin`，请求 `{ "visibility": "internal" }` | V1.1 未实现 |
+| POST | `/api/feedback` | 是（`co-creator`/`admin`），`{ "content": "..." }` → `201 { "feedback": {...} }` | W7 |
+| GET | `/api/feedback?status=open` | 仅 `admin` → `{ "feedbacks": [...], "total": n }` | W7 |
+| PATCH | `/api/feedback/:id` | 仅 `admin`，`{ "status": "done" }` | W7 |
+
+**删除语义（两种，按内容类型区分）**：
+
+| 内容 | 方式 | 可恢复 | 理由 |
+|---|---|---|---|
+| 新闻 / 纪传 / 编年 | **硬删除**（DELETE FROM） | ❌ | 契约 §4.4 原定；单篇文档不应无限堆积 |
+| 讨论帖 / 回复 | **软删除**（置 `is_hidden = 1`） | ✅ admin 可恢复 | 契约 §4.5.1 #8「不做硬删除」 |
+
+- 归属校验统一复用 `guardOwnership`：**不可见 → `404`**（不泄露存在性）、**他人内容 → `403`**、admin 放行。
+- 删除不存在的 id → `404`；重复删除已软删除的讨论帖 → `204`（幂等）；非整数 id → `404`。
+- 讨论区软删除时**同时清空该条的定向隐藏名单**（已整条不可见，名单无意义）。
+- 非 `co-creator` 的 `read-only` 用户不能靠 DELETE 获取写权限 → `403`。
 
 ---
 
@@ -286,7 +302,7 @@ public | internal | admin_only
 | 5 | **部分隐藏**：`admin` 可对**单条帖子或单条回复**置 `is_hidden = 1`。隐藏后：普通用户看不到该条（列表里**整条不返回**，**不是打码**）；`admin` 仍可见并带 `is_hidden: true` |
 | 6 | 被隐藏的**帖子**下所有回复一并不可见（避免"主帖消失但回复飘着"）；被隐藏的**回复**不影响主帖与其它回复 |
 | 7 | 只有 `admin` 能改 `is_hidden`；非 admin 调用 → `403` |
-| 8 | 不做硬删除，不做软删除字段（W1 不需要）；违规内容用 `is_hidden` 处理 |
+| 8 | **不做硬删除**；删除与隐藏均落到 `is_hidden`（软删除），内容保留在库中，admin 可恢复（详见 §4.4 删除语义） |
 
 #### 4.5.2 数据形状
 
@@ -294,13 +310,16 @@ public | internal | admin_only
 // Post
 { "id": 1, "user_id": 3, "author_email": "a@b.com",
   "content": "今天的话题……", "is_hidden": false,
+  "hidden_for_user_ids": [7],          // 仅 admin 响应里出现（§4.5.8）
   "created_at": "2025-01-01T00:00:00Z",
   "reply_count": 2,
   "replies": [ Reply ] }
 
 // Reply
 { "id": 7, "post_id": 1, "user_id": 4, "author_email": "c@d.com",
-  "content": "同意", "is_hidden": false, "created_at": "..." }
+  "content": "同意", "is_hidden": false,
+  "hidden_for_user_ids": [],           // 仅 admin 响应里出现（§4.5.8）
+  "created_at": "..." }
 ```
 
 - `author_email` 由服务端 JOIN `users` 得到，客户端传入的同名字段一律忽略。
@@ -347,17 +366,51 @@ public | internal | admin_only
 - 成功 `201`：`{ "reply": Reply }`
 - 失败：`400`（空白 / > 500 字符）｜`401`｜`404`（帖子不存在或对当前身份不可见 —— 隐藏帖子下不能回复）
 
-#### 4.5.6 `PATCH /api/posts/:id/hidden` 与 `PATCH /api/replies/:id/hidden` — 部分隐藏
+#### 4.5.6 `PATCH /api/posts/:id/hidden` 与 `PATCH /api/replies/:id/hidden` — 隐藏（全局 / 定向）
 
 - 鉴权：**是 + `admin`**
-- 请求：`{ "is_hidden": true }`（布尔，必填）
-- 成功 `200`：`{ "post": Post }` / `{ "reply": Reply }`（返回更新后的完整对象）
-- 失败：`400`（`is_hidden` 非布尔）｜`401`｜`403`（非 admin）｜`404`
+- 请求体：**至少一个**字段，可同时给（§4.5.8）：
+
+```json
+{ "is_hidden": true }                          // 全局隐藏 / 恢复
+{ "hidden_for_user_ids": [3, 7] }              // 定向隐藏（全量覆盖）
+{ "is_hidden": false, "hidden_for_user_ids": [] }  // 全部恢复
+```
+
+- 成功 `200`：`{ "post": Post }` / `{ "reply": Reply }`（返回更新后的完整对象，含定向名单）
+- 失败：`400`（`is_hidden` 非布尔 / `hidden_for_user_ids` 非正整数数组 / 两个字段都没给）｜`401`｜`403`（非 admin）｜`404`
 - 语义：`true` 隐藏、`false` 恢复。这是**可逆**操作，不丢内容。
+- `hidden_for_user_ids` 是**全量覆盖**（先删后插），不是增量；指向不存在用户的 id **静默忽略**（不报错，避免前端拿旧 id 就全失败）。
 
 #### 4.5.7 错误码补充
 
 `429 TOO_MANY_REQUESTS` 是本项目**唯一**的业务配额错误码，**仅**用于 §4.5.4 的每日发帖上限，不得挪作他用。
+
+#### 4.5.8 隐藏的两级语义（W6 新增：按用户隐藏）
+
+隐藏分两个**正交**维度，两者取「或」——任一命中即不可见：
+
+| 维度 | 存储 | 作用域 | 谁能设 |
+|---|---|---|---|
+| **全局** | `posts.is_hidden` / `post_replies.is_hidden` = 1 | 除 admin 外**所有人** | admin |
+| **定向** | `post_hidden_users` / `reply_hidden_users` 有记录 | **仅被点名的用户**，其他人照常看到 | admin |
+
+可见性判定（未登录、登录非 admin、admin 三者口径）：
+
+| 身份 | 全局隐藏的条目 | 对自己定向隐藏的条目 | 对**别人**定向隐藏的条目 |
+|---|---|---|---|
+| 未登录 | ❌ 不可见 | ——（无身份） | ✅ 可见 |
+| 登录非 admin | ❌ 不可见 | ❌ 不可见 | ✅ 可见 |
+| admin | ✅ 可见（带 `is_hidden: true`） | ✅ 可见（带 `hidden_for_user_ids`） | ✅ 可见 |
+
+约束：
+
+1. **admin 永远可见**，且响应里带 `hidden_for_user_ids`（仅 admin 有该字段），前端据此展示「对 N 人隐藏」。
+2. **主帖对某用户隐藏时，该用户也看不到它的全部回复**（避免「回复飘在看不见的主帖下」）。
+3. **被定向隐藏的主帖下不能回复** → `404`（与全局隐藏一致，不泄露主帖存在性）。
+4. `total` 按**当前身份可见**计数，因此不同用户看到的 `total` 可能不同。
+5. 定向隐藏名单筛选**在 SQL 层完成**（`NOT IN (SELECT ... WHERE user_id = ?)`），不在应用层过滤，避免分页与 `total` 口径不一致。
+6. 不做硬删除；两种隐藏都是可逆软隐藏。
 
 ## 5. 分页 / 过滤约定
 
@@ -749,3 +802,70 @@ Cloudflare Assets 是纯静态托管，`/biographies/123` 这类子路径**没�
 | `/biographies?id=123&edit=1` | 编辑 |
 
 `events` 同理。
+
+## 14. W6 验收记录：按用户隐藏（定向隐藏）
+
+> 脚本：`scripts/verify-w6-targeted-hide.sh`（需 dev 在 8791 端口）
+> 结果：**PASS=29 FAIL=0**
+
+| # | 用例 | 期望 | 结果 |
+|---|---|---|---|
+| 1 | 非 admin 发起定向隐藏 | `403` | ✅ |
+| 2 | 匿名发起定向隐藏 | `401` | ✅ |
+| 3 | admin 设置 `hidden_for_user_ids: [B]` | `200` + 响应带回名单 | ✅ |
+| 4 | 发帖人 A 仍可见 | 可见 | ✅ |
+| 5 | **被定向的 B 看不到** | 不可见 | ✅ |
+| 6 | 无关用户 C 仍可见 | 可见 | ✅ |
+| 7 | 匿名仍可见 | 可见 | ✅ |
+| 8 | B 的 `total` 比 A 少 | 少 | ✅ |
+| 9 | B 回复被定向隐藏的主帖 | `404` | ✅ |
+| 10 | A 回复自己的帖 | `201` | ✅ |
+| 11 | 叠加全局隐藏后，C 也看不到 | 不可见 | ✅ |
+| 12 | admin 始终可见 | 可见 | ✅ |
+| 13 | 恢复（`is_hidden:false` + `[]`）后 B 又可见 | 可见 | ✅ |
+| 14 | `hidden_for_user_ids` 非数组 | `400` | ✅ |
+| 15 | 含非正整数 | `400` | ✅ |
+| 16 | 含 `0` | `400` | ✅ |
+| 17 | 空请求体（两字段都没给） | `400` | ✅ |
+| 18 | 不存在的帖子 id | `404` | ✅ |
+| 19 | 指向不存在用户 | `200`（静默过滤） | ✅ |
+| 20 | 定向隐藏**回复**给 C → C 看不到，B 仍看到 | 分别不可见/可见 | ✅ |
+
+**第 5 项是本功能的定义性断言**：隐藏真的只作用于被点名的用户，没有误伤其他人。
+
+回归：`node scripts/verify-xss.mjs` → **PASS=42 FAIL=0**（未受影响）。
+
+## 15. W6 验收记录：删除功能
+
+> 脚本：`scripts/verify-w6-delete.sh`（需 dev 在 8791 端口）
+> 结果：**PASS=27 FAIL=0**
+
+| # | 用例 | 期望 | 结果 |
+|---|---|---|---|
+| 1 | B 删除 A 的纪传 | `403` | ✅ |
+| 2 | 匿名删除 | `401` | ✅ |
+| 3 | A 删除自己的纪传 | `204` | ✅ |
+| 4 | 删除后详情接口 | `404` | ✅ |
+| 5 | B 删除 A 的编年 | `403` | ✅ |
+| 6 | A 删除自己的编年 | `204` | ✅ |
+| 7 | B 删除 A 的新闻 | `403` | ✅ |
+| 8 | A 删除自己的新闻 | `204` | ✅ |
+| 9 | 新闻真的从列表消失（硬删除） | 消失 | ✅ |
+| 10 | admin 删除他人的纪传 | `204` | ✅ |
+| 11 | B 删除 A 的帖子 | `403` | ✅ |
+| 12 | 匿名删除帖子 | `401` | ✅ |
+| 13 | A 删除自己的帖子 | `204` | ✅ |
+| 14 | 软删除后对 B 不可见 | 不可见 | ✅ |
+| 15 | 软删除后对匿名不可见 | 不可见 | ✅ |
+| 16 | admin 仍可见（可恢复） | 可见 | ✅ |
+| 17 | B 删除 A 的回复 | `403` | ✅ |
+| 18 | A 删除自己的回复 | `204` | ✅ |
+| 19 | 回复对 B 不可见 | 不可见 | ✅ |
+| 20 | 删除不存在的纪传 | `404` | ✅ |
+| 21 | 删除不存在的帖子 | `404` | ✅ |
+| 22 | 非法 id（`abc`） | `404` | ✅ |
+| 23 | 重复删除已软删帖子 | `204`（幂等） | ✅ |
+
+**关键设计**：纪传/编年/新闻是硬删除，讨论区是软删除（契约 §4.5.1 #8 明确「不做硬删除」）。两类都复用 `guardOwnership`，权限规则只写一遍。
+
+回归：W3（28）、W4（35）、W6 定向隐藏（29）、XSS（42）全部通过。
