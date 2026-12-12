@@ -10,14 +10,19 @@
     <header id="nav"></header>
     <main>
       <h1>管理员反馈</h1>
-      <div id="placeholder"></div>
+      <p class="muted">
+        写给管理员看的留言：哪里不好用、发现了什么问题、想要什么功能。管理员不会在此回复。
+      </p>
+
+      <!-- 提交区：co-creator 及以上可见（read-only 显示说明） -->
+      <section id="feedback-composer" class="card" hidden></section>
+
+      <!-- 三态提示：未登录 / 角色不足 -->
+      <section id="feedback-notice" hidden></section>
+
+      <!-- 管理员面板：仅 admin 渲染 -->
+      <section id="feedback-admin" hidden></section>
     </main>
-    <script type="module">
-      import { renderNav, emptyState } from '/js/ui.js'
-      renderNav()
-      document.getElementById('placeholder').replaceChildren(
-        emptyState('本页尚未上线 —— W7 接入（feedbacks 表 + 管理面板）'),
-      )
-    </script>
+    <script type="module" src="/js/feedback.js"></script>
   </body>
 </html>

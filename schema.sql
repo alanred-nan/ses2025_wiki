@@ -132,6 +132,28 @@ CREATE TABLE IF NOT EXISTS post_replies (
 CREATE INDEX IF NOT EXISTS idx_replies_post    ON post_replies(post_id, created_at, id);
 CREATE INDEX IF NOT EXISTS idx_replies_created ON post_replies(created_at DESC);
 
+-- ---------------------------------------------------------------------------
+-- feedbacks —— 共创者 → 管理员反馈（契约 §4.6，W7 建）
+--   提交：co-creator / admin；读取与标记：仅 admin。
+--   is_resolved: 0 = open，1 = done；不做删除，只做状态流转。
+--   resolved_at: 首次转为 done 的时间，回退为 open 时清空。
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS feedbacks (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id     INTEGER NOT NULL REFERENCES users(id),
+  content     TEXT NOT NULL
+              CHECK (length(content) > 0 AND length(content) <= 1000),
+  is_resolved INTEGER NOT NULL DEFAULT 0 CHECK (is_resolved IN (0,1)),
+  created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+  resolved_at TEXT
+);
+
+-- 支撑列表两个查询：
+--   1) 不筛状态：ORDER BY created_at DESC, id DESC
+--   2) 筛 open/done：WHERE is_resolved = ? + 同上排序
+CREATE INDEX IF NOT EXISTS idx_feedbacks_resolved ON feedbacks(is_resolved, created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_feedbacks_created  ON feedbacks(created_at DESC, id DESC);
+
 -- ============================================================================
 -- 以下表 W1 不建（detailed-W1.md §4.3.5），占位备忘，等到对应周再放开。
 -- ----------------------------------------------------------------------------
@@ -146,14 +168,7 @@ CREATE INDEX IF NOT EXISTS idx_replies_created ON post_replies(created_at DESC);
 --     created_at  TEXT NOT NULL DEFAULT (datetime('now'))
 --   );
 --
--- feedbacks（W7）：共创者 → 管理员反馈
---   CREATE TABLE IF NOT EXISTS feedbacks (
---     id          INTEGER PRIMARY KEY AUTOINCREMENT,
---     user_id     INTEGER NOT NULL REFERENCES users(id),
---     content     TEXT NOT NULL,
---     is_resolved INTEGER NOT NULL DEFAULT 0,
---     created_at  TEXT NOT NULL DEFAULT (datetime('now'))
---   );
+-- feedbacks（W7）：已于 §4.6 实现，建表语句已在上方放开（不再是占位）。
 -- ============================================================================
 
 -- 注：updated_at 在 UPDATE 语句里手工写 updated_at = datetime('now')，

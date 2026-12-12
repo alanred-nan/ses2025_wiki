@@ -19,7 +19,8 @@
     "verify:w6": "bash scripts/verify-w6-targeted-hide.sh",
     "db:migrate": "wrangler d1 migrations apply class-history --local",
     "db:migrate:remote": "wrangler d1 migrations apply class-history --remote",
-    "verify:w6:delete": "bash scripts/verify-w6-delete.sh"
+    "verify:w6:delete": "bash scripts/verify-w6-delete.sh",
+    "verify:w7": "bash scripts/verify-w7-feedback.sh"
   },
   "dependencies": {
     "dompurify": "3.5.1",

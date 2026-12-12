@@ -9,6 +9,7 @@
 //   D1  讨论区（posts.js）
 //   W3  新闻事件（news.js），传记 / 事件记录在 W4
 //   W4  两个 Wiki 栏目 biographies / events（wiki.js）
+//   W7  反馈 feedbacks（feedback.js）
 // ============================================================================
 
 import { Hono } from 'hono'
@@ -25,6 +26,7 @@ import { postsRoutes } from './posts.js'
 import { adminRoutes } from './admin.js'
 import { newsRoutes } from './news.js'
 import { wikiRoutes } from './wiki.js'
+import { feedbackRoutes } from './feedback.js'
 
 const app = new Hono()
 
@@ -181,6 +183,10 @@ app.route('/api', wikiRoutes)
 
 // 讨论区：帖子 + 回复（契约 §4.5）。任意登录用户可写，所有人可读。
 app.route('/api', postsRoutes)
+
+// 反馈（契约 §4.6，W7）：co-creator+ 可提交；列表与标记**仅 admin**。
+// 注意这条不能挂在 /api/admin 下 —— 提交者不是 admin，挂在那边会把写入口也锁死。
+app.route('/api', feedbackRoutes)
 
 // 管理端点：**整段挂载** /api/admin/*（Implementation.md W2「必做」）。
 // admin.js 内部 `use('*', requireAdmin)`，将来在这里新增路由天然受保护，

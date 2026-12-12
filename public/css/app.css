@@ -405,3 +405,41 @@ textarea[aria-invalid='true'] {
   font-size: 13px;
   color: var(--muted);
 }
+
+/* ------------------------------------------------------ 反馈页（W7） */
+
+.feedback-form { margin-bottom: 28px; }
+.feedback-input {
+  width: 100%;
+  font-family: inherit;
+  font-size: 15px;
+  line-height: 1.6;
+  resize: vertical;
+  min-height: 140px;
+}
+.counter-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 6px;
+}
+.feedback-status-filter { min-width: 120px; }
+
+.item-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+/* 已处理：整条降低存在感，避免管理员重复阅读 */
+.item.is-done { opacity: 0.62; border-left-color: var(--muted); }
+
+.pager {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  margin-top: 20px;
+}

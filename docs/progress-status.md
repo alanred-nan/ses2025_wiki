@@ -1,7 +1,7 @@
 # 项目进度现状（Progress Status）
 
 > 本文档基于仓库 `alanred-nan/ses2025_wiki` 的 `main` 分支实况与 `concept/` 下设计文档对照生成。
-> **首次生成：W1 中段（仅 T1/T2 完成）**；**最近更新：W5 开工 —— 远程 D1 已创建、`database_id` 已回填（T2 收尾）**。
+> **首次生成：W1 中段（仅 T1/T2 完成）**；**最近更新：W7 完成 —— `feedbacks` 反馈闭环 + 管理面板已交付（45 条真表用例全过）**。
 > 判断依据 = 仓库里实际存在的文件 + **实际跑通的验收用例**，不采信计划文档中的勾选框。
 >
 > 设计文档：`concept/Structure.md`（架构提案）、`concept/Implementation.md`（8 周落地计划）、`concept/detailed-W1.md`（W1 逐任务拆解）。
@@ -14,7 +14,11 @@
 
 **W4 也已交付：`biographies` / `events` 两个 Wiki 栏目可读可写，单条详情接口的可见性过滤已实测无法绕过，Markdown 渲染经 DOMPurify 净化（42 条 XSS 用例全过）。**
 
-下一站：**W5（部署上线）**。原唯一阻塞项「远程 D1 未创建」已于本次消除 —— `class-history` 库已在 Cloudflare 创建，`database_id = c6355436-ea9e-4ffa-a028-2c97abad7b1b` 已回填 `wrangler.toml`。剩余动作：远程建表 → 生产密钥 → 种子 admin → `deploy` → 绑域名。
+**W6（缓冲周）交付：内容删除（硬/软两种语义）+ 讨论区按用户定向隐藏。**
+
+**W7 已交付：`feedbacks` 反馈闭环打通——共创者提交、管理员筛选与标记已处理，全链路可演示（45 条真表用例全过）。**
+
+下一站：**W8（版本快照 + 安全收口）** —— `revisions` 表、`token_version`、运维文档（部署/回滚/D1 备份）。
 
 ### 1.1 变更记录（相对首次快照）
 
@@ -46,6 +50,7 @@
 | **W2** | RBAC 四件套 + 角色变更端点 | 🔴 | 4.5h | ✅ **完成** | `ROLE_LEVEL`/`normalizeRole`/`requireAdmin`/`loadCurrentUser`（D1 回查）；`getVisibilityFilter`/`guardOwnership`；`/api/admin/*` 整段挂载；拒降最后一个 admin 用原子 SQL；10 并发下 admin 数仍为 1 |
 | **W3** | `news_events` 读写 + 中间件接线 + 首页列表 | 🔴 | 4.5h | ✅ **完成** | `src/news.js`：GET 匿名可读但可见性过滤**进 SQL**（`getVisibilityFilter`），POST 需 `co-creator+`（`hasRoleAtLeast`）、`author_id` 只取 D1 回查身份。**28 条真表越权用例全过**（契约 §11），含伪造 `author_id` 、三名份可见性、入参校验、分页、时间归一化、降权后旧 token 立即失效 |
 | **W4** | 两个 Wiki 栏目 + XSS 净化 | 🔴 | 6h | ✅ **完成** | `src/wiki.js` 用路由工厂生成两类×4 端点，权限逻辑只写一遍；**单条详情把可见性写进同一条 SQL**（不可见=不存在=404）；PUT 走 `guardOwnership`，`updated_at` 手写；非 admin 不得设 `admin_only`。前端 `public/js/markdown.js`：`marked → DOMPurify → innerHTML` 单一路径 + 白名单 + 链接硬化；编辑/预览双栏 + 保存前二次确认。**35 条真表越权 + 42 条 XSS 用例全过**（契约 §12 / §13） |
+| **W7** | `feedbacks` + 管理后台 | 🔴 | 4.5h | ✅ **完成** | `src/feedback.js`：三个端点，写权限 co-creator+、**读与标记仅 admin**（提交者本人在列表接口上也看不到自己的，契约 §4.6.4）。`resolved_at` 用单条 `UPDATE ... CASE` 判定，重复标记保留首次时间。前端 `feedback.html` + `js/feedback.js`：提交表单 + admin 面板（状态筛选/分页/标记），四类身份三态显隐 jsdom 实测。**45 条真表用例全过**（契约 §14） |
 
 **图例**：✅ 完成 · 🟡 部分完成 · ❌ 未开始
 
@@ -125,7 +130,7 @@
 
 > T7 前端空壳已于本迭代完成，不再单列为待办。
 
-### 5.2 W4 已完成 → 下一步 W5（部署上线）
+### 5.2 W5 已完成 → 下一步 W8
 
 W4 的两个 Wiki 栏目与渲染管线已交付并验收（契约 §12 / §13）。下一步：
 
@@ -150,8 +155,8 @@ W4 的两个 Wiki 栏目与渲染管线已交付并验收（契约 §12 / §13�
 | W3 | `news_events` 接通 | 内容可写且带权限 | ✅ **已完成**（28 条真表越权用例全过；含 T7 前端空壳） |
 | W4 | 两个 Wiki 栏目 + DOMPurify | XSS 被净化 | ✅ **已完成**（35 越权 + 42 XSS 用例全过） |
 | W5 | 上线 | 🚀 对外可用（NS 已就绪；远程 D1 已建，待建表+部署+绑域名） | 🟡 **进行中** |
-| W6 | 试用与修复（缓冲周） | 真实反馈消化 | ⬜ 未开始 |
-| W7 | `feedbacks` + 管理后台 | 管理闭环完整 | ⬜ 未开始 |
+| W6 | 试用与修复（缓冲周） | 真实反馈消化 | ✅ **已完成**（删除 + 按用户定向隐藏） |
+| W7 | `feedbacks` + 管理后台 | 管理闭环完整 | ✅ **已完成**（45 条真表用例全过） |
 | W8 | `revisions` + 安全收口 | 可交付、可维护 | ⬜ 未开始 |
 
 **最早可用时点**：W5 末（按 8h/周）。
@@ -179,8 +184,8 @@ ses2025_wiki/
 │   ├── signup.html            ✅ 注册
 │   ├── biographies.html       ✅ 纪传（列表/详情/新建/编辑）
 │   ├── events.html            ✅ 编年（同上）
-│   ├── discussions.html       🟡 讨论页占位（后端 API 已可用）
-│   ├── feedback.html          🟡 反馈占位（W7）
+│   ├── discussions.html       ✅ 讨论页（列表/发布/回复）
+│   ├── feedback.html          ✅ 反馈页（提交 + admin 面板，W7）
 │   ├── css/app.css            ✅ 橙色主题 + responsive + Markdown 正文样式
 │   ├── vendor/                ✅ marked / DOMPurify 浏览器构建（升级需同步）
 │   └── js/
@@ -190,12 +195,14 @@ ses2025_wiki/
 │       ├── home.js            ✅ 首页
 │       ├── news.js            ✅ 新闻页
 │       ├── wiki.js            ✅ 纪传/编年共用逻辑
+│       ├── feedback.js        ✅ 反馈页：提交表单 + admin 面板（W7）
 │       ├── login.js           ✅ 登录
 │       └── signup.js          ✅ 注册
 ├── scripts/
 │   ├── seed-admin.mjs         ✅ T6
 │   ├── verify-w3-news.sh      ✅ W3 验收（28 条）
 │   ├── verify-w4-wiki.sh      ✅ W4 越权验收（35 条）
+│   ├── verify-w7-feedback.sh  ✅ W7 反馈验收（45 条）
 │   └── verify-xss.mjs         ✅ W4 XSS 用例集（42 条）
 └── src/
     ├── index.js               ✅ /api/health + signup + login + me + news + posts + admin 挂载
@@ -204,7 +211,8 @@ ses2025_wiki/
     ├── news.js                ✅ W3：GET（可见性过滤）/ POST（co-creator+，服务端写 author_id）
     ├── wiki.js                ✅ W4：biographies / events 各 4 端点（列表/详情/新建/PUT）
     ├── admin.js               ✅ W2：/api/admin/users 列表 + 角色变更（整段 requireAdmin）
-    └── posts.js               ✅ D1：讨论区四个端点（已改用统一守卫 + D1 回查）
+    ├── posts.js               ✅ D1：讨论区四个端点（已改用统一守卫 + D1 回查）
+    └── feedback.js            ✅ W7：反馈三端点（提交 co-creator+，读/标记仅 admin）
 ```
 
 ### 7.1 本地复现命令
@@ -219,6 +227,7 @@ curl http://127.0.0.1:8787/api/health
 bash scripts/verify-w3-news.sh     # W3 验收（需 dev 已在 8791 跑着）
 bash scripts/verify-w4-wiki.sh     # W4 越权验收
 node scripts/verify-xss.mjs        # W4 XSS 用例集
+bash scripts/verify-w7-feedback.sh # W7 反馈验收（45 条）
 ```
 
 > Windows 本地跑 Wrangler 时若报 `CreateDirectory: 拒绝访问 (miniflare-email-store)`，把 `TMPDIR`/`TMP`/`TEMP` 指到项目内的临时目录即可（见 `scripts/_testenv.sh`）。

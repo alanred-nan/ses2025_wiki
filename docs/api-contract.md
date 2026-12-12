@@ -268,9 +268,8 @@ public | internal | admin_only
 | DELETE | `/api/posts/:id` | 本人或 `admin` | `204`（**软删除**） |
 | DELETE | `/api/replies/:id` | 本人或 `admin` | `204`（**软删除**） |
 | PATCH | `/api/content/:type/:id/visibility`（`type` ∈ `news` \| `biographies` \| `events`） | 仅 `admin`，请求 `{ "visibility": "internal" }` | V1.1 未实现 |
-| POST | `/api/feedback` | 是（`co-creator`/`admin`），`{ "content": "..." }` → `201 { "feedback": {...} }` | W7 |
-| GET | `/api/feedback?status=open` | 仅 `admin` → `{ "feedbacks": [...], "total": n }` | W7 |
-| PATCH | `/api/feedback/:id` | 仅 `admin`，`{ "status": "done" }` | W7 |
+
+> 反馈相关端点已独立成 §4.6。
 
 **删除语义（两种，按内容类型区分）**：
 
@@ -411,6 +410,54 @@ public | internal | admin_only
 4. `total` 按**当前身份可见**计数，因此不同用户看到的 `total` 可能不同。
 5. 定向隐藏名单筛选**在 SQL 层完成**（`NOT IN (SELECT ... WHERE user_id = ?)`），不在应用层过滤，避免分页与 `total` 口径不一致。
 6. 不做硬删除；两种隐藏都是可逆软隐藏。
+
+---
+
+### 4.6 反馈（W7 已实现）
+
+> **状态**：契约定稿 + 代码已实现（`src/feedback.js`），验收记录见 §14。
+> **定位**：共创者 → 管理员的单向留言通道。不是讨论区，**管理员不在此回复**。
+
+#### 4.6.1 业务规则（硬约定）
+
+| # | 规则 |
+|---|---|
+| 1 | **谁能提交**：`co-creator` / `admin`。`read-only` → `403`；未登录 → `401` |
+| 2 | **谁能读**：**仅 `admin`**（含自己提交的）。非 admin 一律 `403`，不区分「是不是你自己的」 |
+| 3 | **状态枚举**：`open` / `done`，落库为 `is_resolved` 的 `0` / `1` |
+| 4 | **不做删除**。反馈只能被标记为 `done`，历史全量保留（与讨论区软删除口径一致） |
+| 5 | **提交者不匿名**：`user_id` 只取服务端回查身份，请求体里的同名字段被忽略 |
+| 6 | **不做每日限额**。反馈不同于发帖，不应阻塞问题上报 |
+
+#### 4.6.2 数据形状
+
+```json
+// Feedback
+{ "id": 1, "user_id": 3, "author_email": "a@b.com",
+  "content": "请给新闻页加分页",
+  "status": "open",              // open | done（对外只暴露 status，不暴露 is_resolved）
+  "created_at": "2025-01-01 00:00:00",
+  "resolved_at": null }           // 仅 status=done 时有值
+```
+
+#### 4.6.3 端点
+
+| 方法 | 路径 | 鉴权 | 成功响应 |
+|---|---|---|---|
+| POST | `/api/feedback` | 是 + `co-creator`/`admin` | `201 { "feedback": Feedback }`，请求 `{ "content": "..." }` |
+| GET | `/api/feedback?status=&limit=&offset=` | **仅 `admin`** | `200 { "feedbacks": [Feedback], "total": n }` |
+| PATCH | `/api/feedback/:id` | **仅 `admin`** | `200 { "feedback": Feedback }`，请求 `{ "status": "done" }` |
+
+- `content` 上限 **1000** 字符（`trim()` 后不能为空）；超限或空 → `400 VALIDATION_ERROR`。
+- `?status=` 省略 = 不过滤；只接受 `open` / `done`，其它值 → `400`（不静默忽略，否则管理员以为筛过了）。
+- `PATCH` 只接受 `status` 两个枚举值；**幂等** —— 把已是 `done` 的再置 `done` 仍返回 `200`，`resolved_at` 不变（保留首次处理时间）。
+- 非法 id（非整数）→ `404`；id 不存在 → `404`。
+- 列表排序：`created_at DESC, id DESC`；分页遵循 §5。
+- `resolved_at` 由服务端在 `open → done` 转换时写 `datetime('now')`；回退到 `open` 时置 `NULL`。
+
+#### 4.6.4 为什么读权限只给 admin
+
+反馈里常含「哪里坏了 / 谁在捣乱」这类信息，若对被反馈的对象可见，会直接劝退提交者。因此**提交者本人在列表接口上也看不到自己的反馈** —— 这是有意为之，不是遗漏。（如将来需要“我的反馈”视图，应单开 `GET /api/feedback/mine`，而不是放宽本接口。）
 
 ## 5. 分页 / 过滤约定
 
@@ -869,3 +916,78 @@ Cloudflare Assets 是纯静态托管，`/biographies/123` 这类子路径**没�
 **关键设计**：纪传/编年/新闻是硬删除，讨论区是软删除（契约 §4.5.1 #8 明确「不做硬删除」）。两类都复用 `guardOwnership`，权限规则只写一遍。
 
 回归：W3（28）、W4（35）、W6 定向隐藏（29）、XSS（42）全部通过。
+
+---
+
+## 14. W7 验收记录（`feedbacks` 真表越权 + 状态流转）
+
+> 验收脚本：`scripts/verify-w7-feedback.sh`（每次自动新建测试账号，可重复运行）。
+> 环境：本地 `wrangler dev` + 本地 D1；**45 条用例全部通过**。
+> 覆盖真实路由、真表、真实中间件，不含桩。
+
+### 14.1 提交侧（`POST /api/feedback`）
+
+| 用例 | 期望 | 结果 |
+|---|---|---|
+| 匿名提交 | `401` | ✅ |
+| `read-only` 提交 | `403` | ✅ |
+| `co-creator` 提交 | `201`，`status=open`，`resolved_at=null` | ✅ |
+| `admin` 提交 | `201` | ✅ |
+| `content` 为空 / 缺失 / 非字符串 | `400` | ✅ |
+| `content` 1001 字符 | `400` | ✅ |
+| `content` 恰好 1000 字符（边界） | `201` | ✅ |
+| 请求体伪造 `user_id: 1` | 落库为**提交者本人 id** | ✅ |
+
+### 14.2 读取侧（`GET /api/feedback`）
+
+| 身份 | 期望 | 结果 |
+|---|---|---|
+| 匿名 | `401` | ✅ |
+| `read-only` | `403` | ✅ |
+| `co-creator`（**即便是自己的反馈**） | `403` | ✅ |
+| `admin` | `200` + `feedbacks[]` + `total` | ✅ |
+
+| 用例 | 期望 | 结果 |
+|---|---|---|
+| `?status=bogus` | `400`（**不静默当全量**） | ✅ |
+| `?status=open` 返回项均为 open | ✅ | ✅ |
+| `?limit=abc` | `400` | ✅ |
+| `?limit=1` 生效 | 返回 1 条 | ✅ |
+
+### 14.3 标记侧（`PATCH /api/feedback/:id`）
+
+| 用例 | 期望 | 结果 |
+|---|---|---|
+| 匿名 / `read-only` / `co-creator` | `401` / `403` / `403` | ✅ |
+| `admin` 置 `done` | `200`，`resolved_at` 写入 | ✅ |
+| 重复置 `done` | `200`（幂等），**保留首次** `resolved_at` | ✅ |
+| 回退 `open` | `200`，`resolved_at` **清空** | ✅ |
+| `status` 非法 / 缺失 | `400` | ✅ |
+| 不存在 id / 非整数 id / 负数 id | `404` | ✅ |
+
+### 14.4 全链路可演示
+
+提交 → 出现在 `?status=open` 列表 → admin 标记 `done` → 出现在 `?status=done` → 从 `open` 列表消失。✅
+
+### 14.5 前端（`public/feedback.html` + `js/feedback.js`）
+
+用 jsdom + 真实 dev server 渲染真实页面，验证四类身份的三态显隐：
+
+| 身份 | 提交表单 | 管理面板 | 提示区 | 列表条数 |
+|---|---|---|---|---|
+| 匿名 | 隐藏 ✅ | 隐藏 ✅ | 显示「去登录」✅ | — |
+| `read-only` | 隐藏 ✅ | 隐藏 ✅ | 显示「需要共创者」✅ | — |
+| `co-creator` | 显示 ✅ | 隐藏 ✅ | 隐藏 ✅ | — |
+| `admin` | 显示 ✅ | **显示** ✅ | 隐藏 ✅ | 真实数据渲染 ✅ |
+
+> `feedback.js` 只在 `el()` 构造节点，无 `innerHTML`；反馈正文按 `textContent` 呈现，与全站 XSS 策略一致。
+
+---
+
+## 15. 已知限制（W7 之后）
+
+| # | 限制 | 计划 |
+|---|---|---|
+| 1 | 反馈列表分页用 offset，新反馈插入会让跨页内容轻微位移 | 可接受，W8 不处理 |
+| 2 | 被降权的 admin 在 token 过期前仍能打开反馈页（页面渲染后才 403） | 服务端始终 403，无实际越权；W8 `token_version` 一并收口 |
+| 3 | `PATCH /api/content/:type/:id/visibility` 可见性调整仍未实现 | 属 V1.1 可选范围 |
