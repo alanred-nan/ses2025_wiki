@@ -1,7 +1,7 @@
 # 项目进度现状（Progress Status）
 
 > 本文档基于仓库 `alanred-nan/ses2025_wiki` 的 `main` 分支实况与 `concept/` 下设计文档对照生成。
-> **首次生成：W1 中段（仅 T1/T2 完成）**；**最近更新：W4（两个 Wiki 栏目 + DOMPurify 渲染管线）落地并验收通过之后**。
+> **首次生成：W1 中段（仅 T1/T2 完成）**；**最近更新：W5 开工 —— 远程 D1 已创建、`database_id` 已回填（T2 收尾）**。
 > 判断依据 = 仓库里实际存在的文件 + **实际跑通的验收用例**，不采信计划文档中的勾选框。
 >
 > 设计文档：`concept/Structure.md`（架构提案）、`concept/Implementation.md`（8 周落地计划）、`concept/detailed-W1.md`（W1 逐任务拆解）。
@@ -14,7 +14,7 @@
 
 **W4 也已交付：`biographies` / `events` 两个 Wiki 栏目可读可写，单条详情接口的可见性过滤已实测无法绕过，Markdown 渲染经 DOMPurify 净化（42 条 XSS 用例全过）。**
 
-下一站：**W5（部署上线）**。唯一长期悬而未决的开发外项是远程 D1（`wrangler login`），**必须在本周内完成**。
+下一站：**W5（部署上线）**。原唯一阻塞项「远程 D1 未创建」已于本次消除 —— `class-history` 库已在 Cloudflare 创建，`database_id = c6355436-ea9e-4ffa-a028-2c97abad7b1b` 已回填 `wrangler.toml`。剩余动作：远程建表 → 生产密钥 → 种子 admin → `deploy` → 绑域名。
 
 ### 1.1 变更记录（相对首次快照）
 
@@ -36,7 +36,7 @@
 | 任务 | 内容 | 级 | 估时 | 状态 | 证据 / 缺口 |
 |---|---|---|---|---|---|
 | **T1** | 两人一起敲定 API 契约 | 🔴 | 1h | ✅ **完成** | `docs/api-contract.md` 280+ 行：全局约定、错误码封闭枚举、W1 三端点、W2–W4 端点占位、分页约定、`api.js` 前端约定 |
-| **T2** | Cloudflare 账号 / D1 库 / Wrangler / `wrangler dev` + **NS 确认** | 🔴 | 1h | 🟡 **约 85%** | ✅ `wrangler.toml` 已配、wrangler `4.171.0` 固定、本地 `wrangler dev` + 本地 D1 已跑通（`db: ok`）、**NS 已确认托管在 Cloudflare**。❌ **`wrangler login` 未做** → 远程 D1 未创建 → `database_id` 仍是占位（不影响本地，**W5 前必修**） |
+| **T2** | Cloudflare 账号 / D1 库 / Wrangler / `wrangler dev` + **NS 确认** | 🔴 | 1h | ✅ **完成** | `wrangler.toml` 已配、wrangler `4.171.0` 固定、本地 `wrangler dev` + 本地 D1 已跑通（`db: ok`）、NS 已确认托管在 Cloudflare。**远程 D1 已建**（`class-history`，`database_id = c6355436-ea9e-4ffa-a028-2c97abad7b1b`，`wrangler d1 list` 可见）。鉴权走 `CLOUDFLARE_API_TOKEN`（`wrangler login` 在部分网络下会卡住，故弃用） |
 | **T3** | GitHub 仓库 / 目录结构 / `.gitignore` / README | ⚪ | 0.5h | ✅ **完成** | 仓库、`.gitignore`（`.dev.vars` + `seed-admin.sql` 均已排除）、`.dev.vars.example`、README（含 §3.1 快速跑通）、main 保护 + PR 流程 |
 | **T4** | `schema.sql`（4 表一次建对） | 🔴 | 1.5h | ✅ **完成** | 4 表 + 5 索引；重复执行无报错且不清数据；非法的无连字符写法被 `CHECK` 拦住、`co-creator` 通过；缺 `author_id` 被拒 |
 | **T5** | Hono 骨架：`/api/signup`、`/api/login`、`/api/me` + JWT | 🔴 | 2h | ✅ **完成** | 16 条验收全通过（契约 §8）；含防提权、防枚举、篡改/换密钥/过期/用户不存在全部 401；全程无 5xx |
@@ -61,7 +61,7 @@
 | W4（两个 Wiki 栏目 + 渲染管线） | ≈ 6h（API 1.5h + 渲染管线 1.5h + 前端两栏目 1.5h + 验收与修正 1h + 文档 0.5h） |
 | 累计已投入 | ≈ 25.5h |
 | 剩余 🔴 核心（W4 后） | **0h** —— W1–W4 的 🔴 已全部清零 |
-| 剩余 ⚪ 加分 | T2 尾巴 `wrangler login` 0.2h |
+| 剩余 ⚪ 加分 | 无（T2 尾巴已于 W5 开工时清零） |
 
 > 结论：**W1–W3 的标准周目标均已达成。** 本迭代额外补完了 W1 遗留的 T7 前端空壳，因此 W4 开工时前后端同时有基准可依托。
 > 另需提醒：自 W3 起，`getVisibilityFilter` 已在真实业务路由（`/api/news`）上生效，不再是「工具写好了没人用」。
@@ -100,7 +100,8 @@
 
 | 风险 | 严重度 | 现状 | 对策 |
 |---|---|---|---|
-| **Remote D1 未创建** | 🟡 中 | `wrangler login` 未做，`database_id` 是占位 | 本地开发不受影响；**W5 前必须完成**。`wrangler login` 常受代理影响，建议改用 `CLOUDFLARE_API_TOKEN` |
+| ~~Remote D1 未创建~~ | 🟢 已消除 | 库已建、`database_id` 已回填 | —— （保留此行作历史记录） |
+| **API Token 泄露面** | 🔴 高（本次新增） | 部署期间 token 曾以明文出现在聊天记录中 | **立即弃用旧 token**；改用 `CLOUDFLARE_API_TOKEN` 环境变量注入，令牌不入库、不入文档、不进聊天。建议 W8 转为 scope 最小的 fine-grained token |
 | 前端空壳缺失（T7） | 🟡 中 | `public/js/api.js` 不存在 | W2 的 B 线要写登录页，**契约 §6 已把 `api.js` 形状定死**，直接照做即可；必要时顺延到 W2 前半周 |
 | JWT role 快照与 DB 不同步 | 🟢 低（已解决） | W2 起 `requireAuth`/`requireAdmin`/`loadCurrentUser` 一律回查 D1；实测降权后旧 token 立即 403。`posts.js` 原先读 JWT 的缺陷也一并修掉 | W8 可再加 `token_version` 缩短窗口 |
 | 手写 PBKDF2/JWT 的正确性 | 🟢 低（已消除） | 已用 13 个专项用例验证：篡改末位 / 改 payload 提权 / `alg=none` / 换密钥 / 过期 / 缺 secret 全部拒绝 | 保留为回归用例，W2 改动 `auth.js` 时重跑 |
@@ -119,7 +120,7 @@
 
 | 序 | 动作 | 预计 | 负责 | 完成判据 |
 |---|---|---|---|---|
-| 1 | **T2 尾巴**：`npx wrangler login`（或 API Token）→ `npm run db:create` → 回填 `database_id` | 0.2h | A | `wrangler d1 list` 能看到库；契约 §0 状态改为 ✅ |
+| 1 | ~~T2 尾巴：建远程 D1 + 回填 `database_id`~~ | 0.2h | A | ✅ **已完成** |
 | 2 | **W1 交叉检查**（`detailed-W1.md` §8.3）：A 查 B 是否把 JWT 当访问控制、token 是否进 URL、有无未净化 `innerHTML` | 0.5h | A | 三项均无问题（**本次已自查通过**：`getUser()` 仅用于 UI 隐藏；token 只进 Authorization 头；`ui.js` 无 `innerHTML` 路径） |
 
 > T7 前端空壳已于本迭代完成，不再单列为待办。
@@ -128,7 +129,7 @@
 
 W4 的两个 Wiki 栏目与渲染管线已交付并验收（契约 §12 / §13）。下一步：
 
-1. **W5 🔴（阻塞项，最先做）**：`npx wrangler login`——建议改用 `CLOUDFLARE_API_TOKEN`，`wrangler login` 在部分网络下会卡住 → `npm run db:create` → 回填 `wrangler.toml` 的 `database_id`
+1. ~~**W5 🔴 远程 D1**：建库 + 回填 `database_id`~~ ✅ **已完成**（库 `class-history`，`database_id` 已回填）
 2. **W5 🔴**：`npm run deploy`，远程执行 `schema.sql`（`db:init:remote`），生产环境种子 admin
 3. **W5 🔴**：绑定自定义域（NS 已就绪）、验证 SSL、生产环境 `wrangler secret put JWT_SECRET`
 4. **W5 🔴**：上线自检（控制台无报错、移动端布局、弱网表现）；**在手机上实测一遍两个 Wiki 栏目**
@@ -148,7 +149,7 @@ W4 的两个 Wiki 栏目与渲染管线已交付并验收（契约 §12 / §13�
 | W2 | RBAC 四件套 | 越权全部被拦截 | ✅ **已完成**（越权清单 + 并发竞态全通） |
 | W3 | `news_events` 接通 | 内容可写且带权限 | ✅ **已完成**（28 条真表越权用例全过；含 T7 前端空壳） |
 | W4 | 两个 Wiki 栏目 + DOMPurify | XSS 被净化 | ✅ **已完成**（35 越权 + 42 XSS 用例全过） |
-| W5 | 上线 | 🚀 对外可用（NS 已就绪；需先补 `wrangler login`） | ⬜ 未开始 |
+| W5 | 上线 | 🚀 对外可用（NS 已就绪；远程 D1 已建，待建表+部署+绑域名） | 🟡 **进行中** |
 | W6 | 试用与修复（缓冲周） | 真实反馈消化 | ⬜ 未开始 |
 | W7 | `feedbacks` + 管理后台 | 管理闭环完整 | ⬜ 未开始 |
 | W8 | `revisions` + 安全收口 | 可交付、可维护 | ⬜ 未开始 |
@@ -165,7 +166,7 @@ ses2025_wiki/
 ├── .gitignore                 ✅ 含 .dev.vars、seed-admin.sql
 ├── README.md                  ✅ 含 §3.1 快速跑通（db:init → seed → dev → curl）
 ├── package.json               ✅ hono 4.13.23，wrangler 4.171.0 固定，含 db:seed-admin
-├── wrangler.toml              ✅ assets→ASSETS，d1→DB（⚠️ database_id 仍为占位）
+├── wrangler.toml              ✅ assets→ASSETS，d1→DB（database_id 已回填）
 ├── schema.sql                 ✅ T4+D1：6 表 + 9 索引，可重复执行；revisions/feedbacks 注释占位
 ├── docs/
 │   ├── api-contract.md        ✅ T1 + §8 W1 验收（16 条）+ §9 讨论区 + §10 W2 + §11 W3（28 条）

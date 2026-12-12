@@ -11,11 +11,11 @@ directory = "./public"
 binding = "ASSETS"
 
 # 绑定名统一为 DB，代码里一律 c.env.DB。
-# database_id 由 `npm run db:create` 输出后回填（W1 T2）。
+# database_id 由 `npm run db:create` 输出后回填（W1 T2，2026-12 已完成）。
 [[d1_databases]]
 binding = "DB"
 database_name = "class-history"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "c6355436-ea9e-4ffa-a028-2c97abad7b1b"
 # migrations_dir = "migrations"   # W1 用 schema.sql 直跑，暂不启用 d1 migrations
 
 [observability]
