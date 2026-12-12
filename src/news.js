@@ -15,7 +15,7 @@
 
 import { Hono } from 'hono'
 import { hasRoleAtLeast, loadCurrentUser, requireAuth } from './auth.js'
-import { getVisibilityFilter } from './rbac.js'
+import { getVisibilityFilter, guardOwnership, ownershipError } from './rbac.js'
 
 export const newsRoutes = new Hono()
 
@@ -210,4 +210,26 @@ newsRoutes.post('/news', requireAuth, async (c) => {
     },
     201,
   )
+})
+
+// ---------------------------------------------------------------------------
+// DELETE /api/news/:id —— 删除（本人或 admin，契约 §4.4）
+// ---------------------------------------------------------------------------
+
+newsRoutes.delete('/news/:id', requireAuth, async (c) => {
+  const user = c.get('currentUser')
+  if (!hasRoleAtLeast(user, 'co-creator')) {
+    return fail(c, 403, 'FORBIDDEN', 'co-creator role required')
+  }
+
+  const id = Number(c.req.param('id'))
+  if (!Number.isInteger(id) || id <= 0) return fail(c, 404, 'NOT_FOUND', 'Not found')
+
+  // 与 Wiki 同一套：不可见→404、他人内容→403、admin→放行
+  const guard = await guardOwnership(c, 'news', id)
+  if (!guard.ok) return ownershipError(c, guard)
+
+  await c.env.DB.prepare('DELETE FROM news_events WHERE id = ?').bind(id).run()
+
+  return c.body(null, 204)
 })

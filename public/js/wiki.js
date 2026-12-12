@@ -216,6 +216,26 @@ async function renderDetail(id) {
 
   const canEdit = user && (user.role === 'admin' || (user.role === 'co-creator' && doc.author_id === user.id))
 
+  // 删除：与编辑同权限（本人或 admin），服务端 guardOwnership 再校一次
+  const delBtn = el('button', {
+    class: 'btn btn-ghost',
+    type: 'button',
+    text: '删除',
+  })
+  delBtn.addEventListener('click', async () => {
+    // 不可逆操作的二次确认（契约 W8 前的临时兜底：无 revisions 快照）
+    if (!confirm(`确定删除《${doc.title}》？此操作不可恢复。`)) return
+    delBtn.disabled = true
+    try {
+      await request(`/api/${cfg.path}/${doc.id}`, { method: 'DELETE' })
+      toast('已删除')
+      location.href = `/${cfg.path}`
+    } catch (err) {
+      toast(err.message, 'err')
+      delBtn.disabled = false
+    }
+  })
+
   const head = el('div', { class: 'doc-head' }, [
     el('h1', { text: doc.title }),
     el('div', { class: 'item-head' }, [
@@ -224,6 +244,7 @@ async function renderDetail(id) {
       canEdit
         ? el('a', { class: 'btn btn-ghost', href: `/${cfg.path}?id=${doc.id}&edit=1`, text: '编辑' })
         : el('span', {}),
+      canEdit ? delBtn : el('span', {}),
     ]),
   ])
 

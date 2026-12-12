@@ -258,6 +258,27 @@ function makeWikiRouter(spec) {
 
     return c.json({ [itemKey]: row })
   })
+
+  // ---- DELETE 删除（归属校验：本人或 admin，契约 §4.4） ----
+  // 返回值：204 无正文。不可见 → 404（不泄露存在性）；他人内容 → 403。
+  wikiRoutes.delete(`/${path}/:id`, requireAuth, async (c) => {
+    const user = c.get('currentUser')
+    // 至少 co-creator：read-only 本身就没有过写权限，不能靠删除「清掉」别人的内容
+    if (!hasRoleAtLeast(user, 'co-creator')) {
+      return fail(c, 403, 'FORBIDDEN', 'co-creator role required')
+    }
+
+    const id = readId(c)
+    if (id === null) return fail(c, 404, 'NOT_FOUND', 'Not found')
+
+    // 可见性 + 归属一次校完：不可见→404、他人内容→403、admin→放行
+    const guard = await guardOwnership(c, type, id)
+    if (!guard.ok) return ownershipError(c, guard)
+
+    await c.env.DB.prepare(`DELETE FROM ${table} WHERE id = ?`).bind(id).run()
+
+    return c.body(null, 204)
+  })
 }
 
 // ---------------------------------------------------------------------------

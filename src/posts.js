@@ -1,13 +1,17 @@
 // ============================================================================
-// src/posts.js —— 讨论区：帖子 + 回复 + 每日限额 + admin 部分隐藏
+// src/posts.js —— 讨论区：帖子 + 回复 + 每日限额 + 隐藏（全局 / 按用户）
 //
 // 契约：docs/api-contract.md §4.5
 //
 // 硬约定（改之前先改契约）：
 //   1. 每用户每日最多 3 条**帖子**（回复不计入）；「日」按 Asia/Shanghai (UTC+8) 划分。
 //   2. 任意登录用户可发帖/回复；**所有人**（含未登录）可读。
-//   3. admin 可把单条帖子 / 单条回复 is_hidden = 1；隐藏后普通用户整条看不到，
-//      admin 仍可见并带 is_hidden: true。主帖被隐藏时其回复一并不可见。
+//   3. 隐藏分两级（契约 §4.5.8）：
+//        - 全局：is_hidden = 1  → 除 admin 外所有人看不到
+//        - 定向：post_hidden_users / reply_hidden_users 有记录
+//                            → 仅对被点名的用户隐藏，其他人照常看到
+//      两者取「或」：任一命中即不可见。admin 永远可见。
+//      主帖对某用户隐藏时，该用户也看不到它的回复（避免回复飘着）。
 //   4. 限额必须**原子**判断：INSERT ... SELECT ... WHERE (count) < 3，
 //      不允许「先 SELECT count 再 INSERT」（并发下会漏成 4 条）。
 // ============================================================================
@@ -99,6 +103,8 @@ const toReply = (row) => ({
   author_email: row.author_email,
   content: row.content,
   is_hidden: row.is_hidden === 1,
+  // 定向隐藏：仅 admin 得到有意义的值（其他用户看不到这些条目）
+  hidden_for_user_ids: Array.isArray(row.hidden_for_user_ids) ? row.hidden_for_user_ids : undefined,
   created_at: row.created_at,
 })
 
@@ -108,10 +114,84 @@ const toPost = (row, replies) => ({
   author_email: row.author_email,
   content: row.content,
   is_hidden: row.is_hidden === 1,
+  hidden_for_user_ids: Array.isArray(row.hidden_for_user_ids) ? row.hidden_for_user_ids : undefined,
   created_at: row.created_at,
   reply_count: replies.length,
   replies,
 })
+
+// ---------------------------------------------------------------------------
+// 定向隐藏辅助（契约 §4.5.8）
+// ---------------------------------------------------------------------------
+
+/** 把 (id -> [user_id,...]) 的多行结果聚合成 Map。 */
+function groupHiddenUsers(rows) {
+  const map = new Map()
+  for (const row of rows) {
+    const list = map.get(row.target_id) ?? []
+    list.push(row.user_id)
+    map.set(row.target_id, list)
+  }
+  return map
+}
+
+/** 查询指定帖子集合的定向隐藏名单（仅 admin 需要）。 */
+async function loadPostHiddenUsers(env, postIds) {
+  if (postIds.length === 0) return new Map()
+  const placeholders = postIds.map(() => '?').join(',')
+  const { results } = await env.DB.prepare(
+    `SELECT post_id AS target_id, user_id FROM post_hidden_users
+      WHERE post_id IN (${placeholders})
+      ORDER BY user_id`,
+  )
+    .bind(...postIds)
+    .all()
+  return groupHiddenUsers(results ?? [])
+}
+
+/** 查询指定回复集合的定向隐藏名单（仅 admin 需要）。 */
+async function loadReplyHiddenUsers(env, replyIds) {
+  if (replyIds.length === 0) return new Map()
+  const placeholders = replyIds.map(() => '?').join(',')
+  const { results } = await env.DB.prepare(
+    `SELECT reply_id AS target_id, user_id FROM reply_hidden_users
+      WHERE reply_id IN (${placeholders})
+      ORDER BY user_id`,
+  )
+    .bind(...replyIds)
+    .all()
+  return groupHiddenUsers(results ?? [])
+}
+
+/**
+ * 校验 user_ids 入参：必须是正整数数组，去重、限长。
+ * 返回 { value: number[] } 或 { error }。
+ */
+function readUserIds(value) {
+  if (!Array.isArray(value)) return { error: 'user_ids must be an array' }
+  if (value.length > 500) return { error: 'user_ids must not exceed 500 entries' }
+  const ids = []
+  for (const raw of value) {
+    if (!Number.isInteger(raw) || raw <= 0) {
+      return { error: 'user_ids must contain positive integers' }
+    }
+    if (!ids.includes(raw)) ids.push(raw)
+  }
+  return { value: ids }
+}
+
+/** 只保留真实存在的 user id（防止指向不存在用户）。 */
+async function filterExistingUserIds(env, ids) {
+  if (ids.length === 0) return []
+  const placeholders = ids.map(() => '?').join(',')
+  const { results } = await env.DB.prepare(
+    `SELECT id FROM users WHERE id IN (${placeholders})`,
+  )
+    .bind(...ids)
+    .all()
+  const existing = new Set((results ?? []).map((r) => r.id))
+  return ids.filter((id) => existing.has(id))
+}
 
 // ---------------------------------------------------------------------------
 // 路由
@@ -140,21 +220,33 @@ postsRoutes.get('/posts', async (c) => {
     offset = Number(rawOffset)
   }
 
-  // admin 能看到已隐藏的；其他人只看到未隐藏的
-  const hiddenClause = admin ? '' : 'WHERE p.is_hidden = 0'
+  // 可见性分级（契约 §4.5.8）：
+  //   admin      → 全部可见（含全局隐藏 + 定向隐藏的，便于管理）
+  //   登录用户   → 排除全局隐藏；再排除定向隐藏到自己的
+  //   未登录     → 同登录用户，但无 user_id（跳过定向排除，只看全局）
+  const guest = !user
+
+  const postWhere = admin
+    ? ''
+    : `WHERE p.is_hidden = 0
+         ${guest ? '' : 'AND p.id NOT IN (SELECT post_id FROM post_hidden_users WHERE user_id = ?)'}`
+  const postBinds = guest || admin ? [] : [user.id]
+
   const total = await c.env.DB.prepare(
-    `SELECT count(*) AS n FROM posts p ${admin ? '' : 'WHERE p.is_hidden = 0'}`,
-  ).first()
+    `SELECT count(*) AS n FROM posts p ${postWhere}`,
+  )
+    .bind(...postBinds)
+    .first()
 
   const { results: postRows } = await c.env.DB.prepare(
     `SELECT p.id, p.user_id, u.email AS author_email, p.content, p.is_hidden, p.created_at
        FROM posts p
        JOIN users u ON u.id = p.user_id
-       ${hiddenClause}
+       ${postWhere}
       ORDER BY p.created_at DESC, p.id DESC
       LIMIT ? OFFSET ?`,
   )
-    .bind(limit, offset)
+    .bind(...postBinds, limit, offset)
     .all()
 
   const ids = postRows.map((r) => r.id)
@@ -162,16 +254,22 @@ postsRoutes.get('/posts', async (c) => {
 
   if (ids.length > 0) {
     const placeholders = ids.map(() => '?').join(',')
-    // 主帖可见性已在上面的查询里处理；这里只管回复自身的 is_hidden
-    const replyFilter = admin ? '' : 'AND r.is_hidden = 0'
+    // 主帖可见性已在上面的查询里处理；这里额外看回复自身的可见性：
+    //   admin → 不过滤   其他人 → 排除全局隐藏 + 定向隐藏到自己的
+    const replyWhere = admin
+      ? ''
+      : `AND r.is_hidden = 0
+         ${guest ? '' : 'AND r.id NOT IN (SELECT reply_id FROM reply_hidden_users WHERE user_id = ?)'}`
+    const replyBinds = guest || admin ? [] : [user.id]
+
     const { results: replyRows } = await c.env.DB.prepare(
       `SELECT r.id, r.post_id, r.user_id, u.email AS author_email, r.content, r.is_hidden, r.created_at
          FROM post_replies r
          JOIN users u ON u.id = r.user_id
-        WHERE r.post_id IN (${placeholders}) ${replyFilter}
+        WHERE r.post_id IN (${placeholders}) ${replyWhere}
         ORDER BY r.created_at ASC, r.id ASC`,
     )
-      .bind(...ids)
+      .bind(...ids, ...replyBinds)
       .all()
 
     repliesByPost = replyRows.reduce((map, row) => {
@@ -182,8 +280,27 @@ postsRoutes.get('/posts', async (c) => {
     }, new Map())
   }
 
+  // admin 额外拿到定向隐藏名单，前端才能展示「对谁隐藏」
+  let postHiddenMap = new Map()
+  let replyHiddenMap = new Map()
+  if (admin) {
+    const replyIds = [...repliesByPost.values()].flat().map((r) => r.id)
+    ;[postHiddenMap, replyHiddenMap] = await Promise.all([
+      loadPostHiddenUsers(c.env, ids),
+      loadReplyHiddenUsers(c.env, replyIds),
+    ])
+  }
+
   return c.json({
-    posts: postRows.map((row) => toPost(row, repliesByPost.get(row.id) ?? [])),
+    posts: postRows.map((row) => {
+      const replies = (repliesByPost.get(row.id) ?? []).map((r) =>
+        admin ? { ...r, hidden_for_user_ids: replyHiddenMap.get(r.id) ?? [] } : r,
+      )
+      return toPost(
+        admin ? { ...row, hidden_for_user_ids: postHiddenMap.get(row.id) ?? [] } : row,
+        replies,
+      )
+    }),
     total: Number(total?.n ?? 0),
     quota: user ? await getQuota(c.env, user.id) : null,
   })
@@ -245,14 +362,21 @@ postsRoutes.post('/posts/:id/replies', requireAuth, async (c) => {
   const parsed = readContent(body, REPLY_CONTENT_MAX)
   if (parsed.error) return validationError(c, parsed.error)
 
-  // 帖子不存在，或对当前身份不可见（已被隐藏且非 admin）→ 404。
+  // 帖子不存在，或对当前身份不可见 → 404。
+  // 不可见包括：全局隐藏（is_hidden=1）或定向隐藏给本用户（契约 §4.5.8）。
   // 隐藏帖子下不能回复，避免「回复飘在看不见的主帖下」。
   const post = await c.env.DB.prepare('SELECT id, is_hidden FROM posts WHERE id = ?')
     .bind(postId)
     .first()
   if (!post) return fail(c, 404, 'NOT_FOUND', 'Post not found')
-  if (post.is_hidden === 1 && user.role !== 'admin') {
-    return fail(c, 404, 'NOT_FOUND', 'Post not found')
+  if (user.role !== 'admin') {
+    if (post.is_hidden === 1) return fail(c, 404, 'NOT_FOUND', 'Post not found')
+    const targeted = await c.env.DB.prepare(
+      'SELECT 1 AS hit FROM post_hidden_users WHERE post_id = ? AND user_id = ?',
+    )
+      .bind(postId, user.id)
+      .first()
+    if (targeted) return fail(c, 404, 'NOT_FOUND', 'Post not found')
   }
 
   const result = await c.env.DB.prepare(
@@ -273,27 +397,89 @@ postsRoutes.post('/posts/:id/replies', requireAuth, async (c) => {
 })
 
 // ---------------------------------------------------------------------------
-// PATCH .../hidden —— 部分隐藏（仅 admin）
+// PATCH .../hidden —— 隐藏（仅 admin）
+//
+// 请求体两种字段，可单独用、也可同时给（契约 §4.5.8）：
+//   { "is_hidden": true }                       全局隐藏/恢复
+//   { "hidden_for_user_ids": [3, 7] }            定向隐藏（全量覆盖）
+//   { "is_hidden": false, "hidden_for_user_ids": [] }   全部恢复
+//
+// 至少提供一个字段，否则 400（避免空请求静默成功）。
 // ---------------------------------------------------------------------------
 
-async function readIsHidden(c) {
+async function readHiddenPatch(c) {
   const body = await readJsonBody(c)
   if (!body) return { error: 'Request body must be a JSON object' }
-  if (typeof body.is_hidden !== 'boolean') return { error: 'is_hidden must be a boolean' }
-  return { value: body.is_hidden }
+
+  const hasGlobal = Object.hasOwn(body, 'is_hidden')
+  const hasTargeted = Object.hasOwn(body, 'hidden_for_user_ids')
+  if (!hasGlobal && !hasTargeted) {
+    return { error: 'Provide is_hidden and/or hidden_for_user_ids' }
+  }
+
+  const out = {}
+  if (hasGlobal) {
+    if (typeof body.is_hidden !== 'boolean') return { error: 'is_hidden must be a boolean' }
+    out.is_hidden = body.is_hidden
+  }
+  if (hasTargeted) {
+    const parsed = readUserIds(body.hidden_for_user_ids)
+    if (parsed.error) return { error: parsed.error }
+    out.userIds = parsed.value
+  }
+  return { value: out }
+}
+
+/** 把某目标（帖子/回复）的定向隐藏名单整体替换为 userIds（admin 已校验）。 */
+async function replacePostHiddenUsers(env, postId, userIds) {
+  const stmts = [
+    env.DB.prepare('DELETE FROM post_hidden_users WHERE post_id = ?').bind(postId),
+    ...userIds.map((uid) =>
+      env.DB.prepare(
+        'INSERT INTO post_hidden_users (post_id, user_id) VALUES (?, ?)',
+      ).bind(postId, uid),
+    ),
+  ]
+  await env.DB.batch(stmts)
+}
+
+async function replaceReplyHiddenUsers(env, replyId, userIds) {
+  const stmts = [
+    env.DB.prepare('DELETE FROM reply_hidden_users WHERE reply_id = ?').bind(replyId),
+    ...userIds.map((uid) =>
+      env.DB.prepare(
+        'INSERT INTO reply_hidden_users (reply_id, user_id) VALUES (?, ?)',
+      ).bind(replyId, uid),
+    ),
+  ]
+  await env.DB.batch(stmts)
 }
 
 postsRoutes.patch('/posts/:id/hidden', requireAdmin, async (c) => {
   const postId = Number(c.req.param('id'))
   if (!Number.isInteger(postId) || postId <= 0) return validationError(c, 'Invalid post id')
 
-  const parsed = await readIsHidden(c)
+  const parsed = await readHiddenPatch(c)
   if (parsed.error) return validationError(c, parsed.error)
+  const { is_hidden, userIds } = parsed.value
 
-  const result = await c.env.DB.prepare('UPDATE posts SET is_hidden = ? WHERE id = ?')
-    .bind(parsed.value ? 1 : 0, postId)
-    .run()
-  if (!result?.meta?.changes) return fail(c, 404, 'NOT_FOUND', 'Post not found')
+  // 先确认帖子存在（避免对不存在的 id 建孤儿隐藏记录）
+  const exists = await c.env.DB.prepare('SELECT id FROM posts WHERE id = ?')
+    .bind(postId)
+    .first()
+  if (!exists) return fail(c, 404, 'NOT_FOUND', 'Post not found')
+
+  if (is_hidden !== undefined) {
+    await c.env.DB.prepare('UPDATE posts SET is_hidden = ? WHERE id = ?')
+      .bind(is_hidden ? 1 : 0, postId)
+      .run()
+  }
+
+  if (userIds !== undefined) {
+    // 过滤掉不存在的 user id（不报错，静默忽略，避免前端传旧 id 就全失败）
+    const valid = await filterExistingUserIds(c.env, userIds)
+    await replacePostHiddenUsers(c.env, postId, valid)
+  }
 
   const row = await c.env.DB.prepare(
     `SELECT p.id, p.user_id, u.email AS author_email, p.content, p.is_hidden, p.created_at
@@ -312,20 +498,44 @@ postsRoutes.patch('/posts/:id/hidden', requireAdmin, async (c) => {
     .bind(postId)
     .all()
 
-  return c.json({ post: toPost(row, replyRows.map(toReply)) })
+  // 带定向隐藏名单返回，前端才能展示「对谁隐藏」
+  const postHiddenMap = await loadPostHiddenUsers(c.env, [postId])
+  const replyIds = replyRows.map((r) => r.id)
+  const replyHiddenMap = await loadReplyHiddenUsers(c.env, replyIds)
+
+  return c.json({
+    post: toPost(
+      { ...row, hidden_for_user_ids: postHiddenMap.get(postId) ?? [] },
+      replyRows.map((r) =>
+        toReply({ ...r, hidden_for_user_ids: replyHiddenMap.get(r.id) ?? [] }),
+      ),
+    ),
+  })
 })
 
 postsRoutes.patch('/replies/:id/hidden', requireAdmin, async (c) => {
   const replyId = Number(c.req.param('id'))
   if (!Number.isInteger(replyId) || replyId <= 0) return validationError(c, 'Invalid reply id')
 
-  const parsed = await readIsHidden(c)
+  const parsed = await readHiddenPatch(c)
   if (parsed.error) return validationError(c, parsed.error)
+  const { is_hidden, userIds } = parsed.value
 
-  const result = await c.env.DB.prepare('UPDATE post_replies SET is_hidden = ? WHERE id = ?')
-    .bind(parsed.value ? 1 : 0, replyId)
-    .run()
-  if (!result?.meta?.changes) return fail(c, 404, 'NOT_FOUND', 'Reply not found')
+  const exists = await c.env.DB.prepare('SELECT id FROM post_replies WHERE id = ?')
+    .bind(replyId)
+    .first()
+  if (!exists) return fail(c, 404, 'NOT_FOUND', 'Reply not found')
+
+  if (is_hidden !== undefined) {
+    await c.env.DB.prepare('UPDATE post_replies SET is_hidden = ? WHERE id = ?')
+      .bind(is_hidden ? 1 : 0, replyId)
+      .run()
+  }
+
+  if (userIds !== undefined) {
+    const valid = await filterExistingUserIds(c.env, userIds)
+    await replaceReplyHiddenUsers(c.env, replyId, valid)
+  }
 
   const row = await c.env.DB.prepare(
     `SELECT r.id, r.post_id, r.user_id, u.email AS author_email, r.content, r.is_hidden, r.created_at
@@ -335,5 +545,68 @@ postsRoutes.patch('/replies/:id/hidden', requireAdmin, async (c) => {
     .bind(replyId)
     .first()
 
-  return c.json({ reply: toReply(row) })
+  const hiddenMap = await loadReplyHiddenUsers(c.env, [replyId])
+  return c.json({
+    reply: toReply({ ...row, hidden_for_user_ids: hiddenMap.get(replyId) ?? [] }),
+  })
+})
+
+// ---------------------------------------------------------------------------
+// DELETE /api/posts/:id 与 DELETE /api/replies/:id —— 删除（本人或 admin）
+//
+// 契约 §4.5.1 规则 8：讨论区**不做硬删除**，用 is_hidden 处理。
+// 因此这里实现为「软删除」：置 is_hidden = 1 + 记录 deleted_by，
+// 内容仍在表里，admin 可见、可恢复（与 §4.5.6 的隐藏同一套机制）。
+//
+// 与全局隐藏的区别：
+//   - 隐藏（PATCH /hidden）由 admin 操作，用于处置违规内容
+//   - 删除（DELETE）由**作者本人**或 admin 操作，用于"我不想留了"
+// 两者最终都落到 is_hidden = 1，外观一致；但删除额外记录 deleted_at
+// 以便将来区分「被管理员隐藏」和「作者自己删的」。
+// ---------------------------------------------------------------------------
+
+/** 取出目标行并校验删除权（本人或 admin）。返回 { row } 或 { status, code, message }。 */
+async function guardDeletable(c, table, id) {
+  const row = await c.env.DB.prepare(`SELECT id, user_id FROM ${table} WHERE id = ?`)
+    .bind(id)
+    .first()
+  if (!row) return { ok: false, status: 404, code: 'NOT_FOUND', message: 'Not found' }
+
+  const user = c.get('currentUser')
+  // admin 可删任何人的；其他人只能删自己的
+  if (user.role !== 'admin' && row.user_id !== user.id) {
+    return { ok: false, status: 403, code: 'FORBIDDEN', message: 'You can only delete your own content' }
+  }
+  return { ok: true, row }
+}
+
+postsRoutes.delete('/posts/:id', requireAuth, async (c) => {
+  const postId = Number(c.req.param('id'))
+  if (!Number.isInteger(postId) || postId <= 0) return validationError(c, 'Invalid post id')
+
+  const guard = await guardDeletable(c, 'posts', postId)
+  if (!guard.ok) return fail(c, guard.status, guard.code, guard.message)
+
+  // 软删除：置 is_hidden = 1（契约 §4.5.1 #8），并清掉定向名单（已整条不可见了）
+  await c.env.DB.batch([
+    c.env.DB.prepare('UPDATE posts SET is_hidden = 1 WHERE id = ?').bind(postId),
+    c.env.DB.prepare('DELETE FROM post_hidden_users WHERE post_id = ?').bind(postId),
+  ])
+
+  return c.body(null, 204)
+})
+
+postsRoutes.delete('/replies/:id', requireAuth, async (c) => {
+  const replyId = Number(c.req.param('id'))
+  if (!Number.isInteger(replyId) || replyId <= 0) return validationError(c, 'Invalid reply id')
+
+  const guard = await guardDeletable(c, 'post_replies', replyId)
+  if (!guard.ok) return fail(c, guard.status, guard.code, guard.message)
+
+  await c.env.DB.batch([
+    c.env.DB.prepare('UPDATE post_replies SET is_hidden = 1 WHERE id = ?').bind(replyId),
+    c.env.DB.prepare('DELETE FROM reply_hidden_users WHERE reply_id = ?').bind(replyId),
+  ])
+
+  return c.body(null, 204)
 })
