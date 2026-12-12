@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>管理后台 · 班级历史共同记录平台</title>
+    <link rel="stylesheet" href="/css/app.css" />
+  </head>
+  <body>
+    <header id="nav"></header>
+    <main>
+      <h1>管理后台</h1>
+
+      <!-- 非 admin 访问时由 JS 替换成空状态，不渲染任何管理区块 -->
+      <section id="admin-denied" hidden></section>
+
+      <!-- 用户与权限 -->
+      <section id="users-section" hidden>
+        <div class="list-head">
+          <h2>用户与权限</h2>
+          <span id="users-total" class="muted small"></span>
+        </div>
+        <p class="muted small">
+          改角色后，对方需<strong>重新登录</strong>才会生效（旧 token 里的角色是签发时的快照）。
+        </p>
+        <div id="users-list" class="list"></div>
+        <div class="pager">
+          <button id="users-prev" class="btn btn-ghost" type="button">上一页</button>
+          <button id="users-next" class="btn btn-ghost" type="button">下一页</button>
+        </div>
+      </section>
+
+      <!-- 内容可见性 -->
+      <section id="content-section" hidden>
+        <div class="list-head">
+          <h2>内容可见性</h2>
+        </div>
+        <p class="muted small">
+          可见性三档：<strong>public</strong> 所有人可读；
+          <strong>internal</strong> 仅登录用户可读；
+          <strong>admin_only</strong> 仅管理员可读。
+        </p>
+        <div class="list-head">
+          <select id="content-type" class="content-type-select">
+            <option value="news">新闻</option>
+            <option value="biographies">纪传</option>
+            <option value="events">编年</option>
+          </select>
+          <span id="content-total" class="muted small"></span>
+        </div>
+        <div id="content-list" class="list"></div>
+        <div class="pager">
+          <button id="content-prev" class="btn btn-ghost" type="button">上一页</button>
+          <button id="content-next" class="btn btn-ghost" type="button">下一页</button>
+        </div>
+      </section>
+    </main>
+    <script type="module" src="/js/admin.js"></script>
+  </body>
+</html>

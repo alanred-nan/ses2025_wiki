@@ -57,6 +57,8 @@ const NAV_ITEMS = [
   { href: '/events', label: '编年' },
   { href: '/discussions', label: '讨论' },
   { href: '/feedback', label: '管理员反馈', loginOnly: true },
+  // 仅 admin 可见；真正鉴权在服务端
+  { href: '/admin', label: '管理', adminOnly: true },
   { href: '/login', label: '登录', hideWhenLoggedIn: true },
 ]
 
@@ -84,6 +86,7 @@ export function renderNav() {
 
   for (const item of NAV_ITEMS) {
     if (item.loginOnly && !user) continue
+    if (item.adminOnly && user?.role !== 'admin') continue
     if (item.hideWhenLoggedIn && user) continue
     const isActive = item.href === path
     inner.append(

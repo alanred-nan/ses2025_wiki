@@ -443,3 +443,25 @@ textarea[aria-invalid='true'] {
   justify-content: center;
   margin-top: 20px;
 }
+
+/* ------------------------------------------------------ 管理后台（W7） */
+
+.role-select,
+.visibility-select,
+.content-type-select {
+  min-width: 140px;
+  font-size: 14px;
+}
+
+.user-row .item-head { margin-bottom: 0; }
+.user-row .item-foot { margin-top: 8px; }
+
+/* 窄屏下管理项的下拉框占满一行，避免和标签挤在一起 */
+@media (max-width: 560px) {
+  .role-select,
+  .visibility-select,
+  .content-type-select {
+    width: 100%;
+    min-width: 0;
+  }
+}
