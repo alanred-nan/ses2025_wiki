@@ -14,8 +14,8 @@
 // ============================================================================
 
 import { Hono } from 'hono'
-import { hasRoleAtLeast, loadCurrentUser, requireAuth } from './auth.js'
-import { getVisibilityFilter, guardOwnership, ownershipError } from './rbac.js'
+import { hasRoleAtLeast, loadCurrentUser, normalizeRole, requireAuth } from './auth.js'
+import { getVisibilityFilter, getHiddenFilter, guardOwnership, ownershipError, loadHiddenUsers } from './rbac.js'
 import { saveRevision, snapshotBeforeWrite } from './revisions.js'
 
 export const newsRoutes = new Hono()
@@ -118,12 +118,16 @@ newsRoutes.get('/news', async (c) => {
 
   // 可见性过滤必须进 SQL —— 查全量再过滤等于把数据发出去了（契约 §4.1.1）
   const vis = getVisibilityFilter(user, 'n.visibility')
+  // 定向隐藏（契约 §4.8）：与 visibility 叠加，不是替代
+  const hid = getHiddenFilter(user, 'news', 'n.id')
+  const whereSql = `${vis.sql} AND ${hid.sql}`
+  const whereParams = [...vis.params, ...hid.params]
 
   // total = 当前身份可见的总数（契约 §5），与列表用同一套过滤条件
   const totalRow = await c.env.DB.prepare(
-    `SELECT count(*) AS n FROM news_events n WHERE ${vis.sql}`,
+    `SELECT count(*) AS n FROM news_events n WHERE ${whereSql}`,
   )
-    .bind(...vis.params)
+    .bind(...whereParams)
     .first()
 
   const { results } = await c.env.DB.prepare(
@@ -131,15 +135,25 @@ newsRoutes.get('/news', async (c) => {
             u.email AS author_email, n.visibility, n.created_at
        FROM news_events n
        JOIN users u ON u.id = n.author_id
-      WHERE ${vis.sql}
+      WHERE ${whereSql}
       ORDER BY n.time DESC, n.id DESC
       LIMIT ? OFFSET ?`,
   )
-    .bind(...vis.params, limit, offset)
+    .bind(...whereParams, limit, offset)
     .all()
 
+  // admin 额外拿到隐藏名单，管理页才能展示与编辑（契约 §4.8）
+  let hiddenMap = new Map()
+  if (normalizeRole(user?.role) === 'admin' && results.length > 0) {
+    hiddenMap = await loadHiddenUsers(c.env, 'news', results.map((r) => r.id))
+  }
+
   return c.json({
-    news: results.map(toNews),
+    news: results.map((row) =>
+      normalizeRole(user?.role) === 'admin'
+        ? { ...toNews(row), hidden_for_user_ids: hiddenMap.get(row.id) ?? [] }
+        : toNews(row),
+    ),
     total: Number(totalRow?.n ?? 0),
   })
 })

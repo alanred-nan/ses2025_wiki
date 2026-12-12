@@ -293,6 +293,26 @@ npx wrangler dev --port 8791     # 看启动输出里有没有 ERROR
 for f in src/*.js; do node --check "$f"; done
 ```
 
+### 4.3.1 **只有登录 500，其他都正常**（真实事故）
+
+**这是最容易被误判的一种**：健康检查 200、列表 200、**注册还能成功**，只有登录 500。
+
+原因是**代码已含新列，但线上库没跑迁移**。登录的 `SELECT` 读了新列，报
+`no such column`，被 `onError` 兜成 `INTERNAL_ERROR`。
+
+为什么注册不受影响：注册的 `INSERT` 没用到新列。
+
+**处置**：
+
+```bash
+npm run db:migrate:remote       # 补跑增量迁移
+curl -s -X POST https://<域名>/api/login -H 'content-type: application/json' \
+  -d '{"email":"...","password":"..."}'
+```
+
+**预防**：任何碰 `schema.sql` / `migrations/` 的提交，部署后**第一件事就是验登录**。
+已写入 `docs/api-contract.md` §19。
+
 ### 4.4 用户改完角色后说自己"权限没变"
 
 W8 起改角色会**作废旧 token**（`token_version` +1），对方会收到 `401`。
@@ -315,13 +335,14 @@ npx wrangler dev --port 8791 &
 npm run verify:all
 ```
 
-当前基线：**274 条用例全绿**（W3 29 / W4 35 / W6 定向隐藏 29 / W6 删除 27 /
-W7 反馈 45 / W7 可见性 43 / W8 快照+token 24 / XSS 42）。
+当前基线：**310 条用例全绿**（W3 29 / W4 35 / W6 定向隐藏 29 / W6 删除 27 /
+W7 反馈 45 / W7 可见性 43 / W8 快照+token 24 / 内容定向隐藏 36 / XSS 42）。
 
 单个套件：
 
 ```bash
 npm run verify:w8          # 快照 + token_version
+npm run verify:hidden      # 内容定向隐藏（按用户）
 npm run verify:w7          # 反馈
 npm run verify:w7:visibility
 npm run verify:w3

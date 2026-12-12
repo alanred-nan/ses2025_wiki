@@ -25,7 +25,8 @@
     "verify:w8": "bash scripts/verify-w8-snapshot-token.sh",
     "verify:all": "bash scripts/verify-all.sh",
     "db:export": "wrangler d1 export class-history --remote --output=backup.sql",
-    "db:export:local": "wrangler d1 export class-history --local --output=backup-local.sql"
+    "db:export:local": "wrangler d1 export class-history --local --output=backup-local.sql",
+    "verify:hidden": "bash scripts/verify-hidden-users.sh"
   },
   "dependencies": {
     "dompurify": "3.5.1",

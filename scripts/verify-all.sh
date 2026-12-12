@@ -43,6 +43,7 @@ run_suite() { # run_suite <显示名> <命令...>
 }
 
 run_suite "W8 快照 + token_version" bash scripts/verify-w8-snapshot-token.sh
+run_suite "内容定向隐藏"            bash scripts/verify-hidden-users.sh
 run_suite "W7 反馈"                 bash scripts/verify-w7-feedback.sh
 run_suite "W7 内容可见性"           bash scripts/verify-w7-visibility.sh
 run_suite "W3 新闻"                 bash scripts/verify-w3-news.sh

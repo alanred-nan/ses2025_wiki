@@ -20,8 +20,8 @@
 // ============================================================================
 
 import { Hono } from 'hono'
-import { hasRoleAtLeast, loadCurrentUser, requireAuth } from './auth.js'
-import { CONTENT_TYPES, getVisibilityFilter, guardOwnership, ownershipError } from './rbac.js'
+import { hasRoleAtLeast, loadCurrentUser, normalizeRole, requireAuth } from './auth.js'
+import { CONTENT_TYPES, getVisibilityFilter, getHiddenFilter, guardOwnership, ownershipError, loadHiddenUsers } from './rbac.js'
 import { snapshotBeforeWrite } from './revisions.js'
 
 export const wikiRoutes = new Hono()
@@ -134,26 +134,40 @@ function makeWikiRouter(spec) {
     const { limit, offset } = paging
 
     const vis = getVisibilityFilter(user, 'd.visibility')
+    // 定向隐藏（契约 §4.8）：与 visibility 叠加，不是替代。
+    const hid = getHiddenFilter(user, type, 'd.id')
+    const whereSql = `${vis.sql} AND ${hid.sql}`
+    const whereParams = [...vis.params, ...hid.params]
 
     const totalRow = await c.env.DB.prepare(
-      `SELECT count(*) AS n FROM ${table} d WHERE ${vis.sql}`,
+      `SELECT count(*) AS n FROM ${table} d WHERE ${whereSql}`,
     )
-      .bind(...vis.params)
+      .bind(...whereParams)
       .first()
 
     const { results } = await c.env.DB.prepare(
       `SELECT ${LIST_COLUMNS}
          FROM ${table} d
          JOIN users u ON u.id = d.author_id
-        WHERE ${vis.sql}
+        WHERE ${whereSql}
         ORDER BY d.updated_at DESC, d.id DESC
         LIMIT ? OFFSET ?`,
     )
-      .bind(...vis.params, limit, offset)
+      .bind(...whereParams, limit, offset)
       .all()
 
+    // admin 额外拿到隐藏名单，管理页才能展示与编辑（契约 §4.8）
+    let hiddenMap = new Map()
+    if (normalizeRole(user?.role) === 'admin' && results.length > 0) {
+      hiddenMap = await loadHiddenUsers(c.env, type, results.map((r) => r.id))
+    }
+
     return c.json({
-      [listKey]: results.map((row) => ({ ...row })),
+      [listKey]: results.map((row) =>
+        normalizeRole(user?.role) === 'admin'
+          ? { ...row, hidden_for_user_ids: hiddenMap.get(row.id) ?? [] }
+          : { ...row },
+      ),
       total: Number(totalRow?.n ?? 0),
     })
   })
@@ -165,6 +179,9 @@ function makeWikiRouter(spec) {
 
     const user = c.get('currentUser') ?? (await loadCurrentUser(c))
     const vis = getVisibilityFilter(user, 'd.visibility')
+    // 定向隐藏也必须进**详情**查询（契约 §4.8.3）：只过滤列表、漏掉详情，
+    // 被隐藏者直接 GET /api/biographies/123 就能读到全部内容。
+    const hid = getHiddenFilter(user, type, 'd.id')
 
     // 可见性与 id 条件写在同一条 SQL 里：不可见与不存在返回完全相同的 404，
     // 不泄露「这条内容存在但你看不到」。
@@ -173,9 +190,9 @@ function makeWikiRouter(spec) {
               d.visibility, d.created_at, d.updated_at
          FROM ${table} d
          JOIN users u ON u.id = d.author_id
-        WHERE d.id = ? AND ${vis.sql}`,
+        WHERE d.id = ? AND ${vis.sql} AND ${hid.sql}`,
     )
-      .bind(id, ...vis.params)
+      .bind(id, ...vis.params, ...hid.params)
       .first()
 
     if (!row) return fail(c, 404, 'NOT_FOUND', 'Not found')

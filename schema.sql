@@ -158,6 +158,25 @@ CREATE INDEX IF NOT EXISTS idx_feedbacks_resolved ON feedbacks(is_resolved, crea
 CREATE INDEX IF NOT EXISTS idx_feedbacks_created  ON feedbacks(created_at DESC, id DESC);
 
 -- ============================================================================
+-- content_hidden_users —— 新闻/纪传/编年的**按用户**定向隐藏（契约 §4.8）
+--   与 visibility 档位是两个维度，**叠加生效**（任一命中即不可见）。
+--   为什么不用单一 content_id：三张表的 id 各自自增，同 id 在不同表里
+--   是不同东西，必须带上 type 才能唯一定位。
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS content_hidden_users (
+  type        TEXT NOT NULL CHECK (type IN ('news','biographies','events')),
+  content_id  INTEGER NOT NULL,
+  user_id     INTEGER NOT NULL REFERENCES users(id),
+  hidden_at   TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (type, content_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_content_hidden_user
+  ON content_hidden_users(type, user_id);
+CREATE INDEX IF NOT EXISTS idx_content_hidden_target
+  ON content_hidden_users(type, content_id);
+
+-- ============================================================================
 -- revisions —— 保存快照（W8）
 --   **只存不展示**：没有读接口，需要时用 SQL 直查（省掉一整套 UI）。
 --   写入时机：每次 PUT 成功前，把**旧内容**存为一条快照。

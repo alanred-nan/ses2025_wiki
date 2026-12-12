@@ -121,3 +121,83 @@ contentRoutes.patch('/content/:type/:id/visibility', requireAdmin, async (c) => 
 
   return c.json({ [RESPONSE_KEY[type]]: updated })
 })
+
+// ---------------------------------------------------------------------------
+// PATCH /api/content/:type/:id/hidden —— 定向隐藏（契约 §4.8，仅 admin）
+// ---------------------------------------------------------------------------
+
+/**
+ * 整组覆盖某条内容的隐藏名单。
+ *
+ * 为什么是「整组覆盖」而不是「增删单个」：前端一次提交完整名单，
+ * 同时完成「取消张三 + 新增李四」，避免先 DELETE 后 INSERT 两条请求
+ * 之间露出中间态（那段时间谁都能看到）。
+ */
+contentRoutes.patch('/content/:type/:id/hidden', requireAdmin, async (c) => {
+  const type = c.req.param('type')
+  if (!isContentType(type)) {
+    return fail(c, 404, 'NOT_FOUND', 'Unknown content type')
+  }
+
+  const id = Number(c.req.param('id'))
+  if (!Number.isInteger(id) || id <= 0) {
+    return fail(c, 404, 'NOT_FOUND', 'Content not found')
+  }
+
+  const body = await readJsonBody(c)
+  if (!body) return validationError(c, 'Request body must be a JSON object')
+
+  if (!Array.isArray(body.user_ids)) {
+    return validationError(c, 'user_ids must be an array of integers')
+  }
+  // 去重 + 校验类型。非整数一律 400（那是调用方写错了，不该静默吞掉）
+  const rawIds = body.user_ids
+  if (!rawIds.every((v) => Number.isInteger(v) && v > 0)) {
+    return validationError(c, 'user_ids must be an array of positive integers')
+  }
+  const requestedIds = [...new Set(rawIds)]
+
+  // 目标内容必须存在（不可见也算不存在 → 404，与其它管理端点一致）
+  const existing = await selectOne(c.env, type, id)
+  if (!existing) return fail(c, 404, 'NOT_FOUND', 'Content not found')
+
+  // 只保留真实存在的 user_id。刚被删号的用户会让整组操作失败，
+  // 但那不是管理员的错 —— 静默丢弃更合理（契约 §4.8.2）。
+  let validIds = []
+  if (requestedIds.length > 0) {
+    const placeholders = requestedIds.map(() => '?').join(',')
+    const { results } = await c.env.DB.prepare(
+      `SELECT id FROM users WHERE id IN (${placeholders})`,
+    )
+      .bind(...requestedIds)
+      .all()
+    const validSet = new Set(results.map((r) => r.id))
+    validIds = requestedIds.filter((v) => validSet.has(v))
+  }
+
+  // 整组覆盖：先清空再插入。两条语句按顺序执行（D1 单库串行），
+  // 中间态极短且只影响「隐藏名单」，不会让原本不可见的内容变可见。
+  await c.env.DB.prepare(
+    'DELETE FROM content_hidden_users WHERE type = ? AND content_id = ?',
+  )
+    .bind(type, id)
+    .run()
+
+  if (validIds.length > 0) {
+    const values = validIds.map(() => '(?, ?, ?)').join(', ')
+    await c.env.DB.prepare(
+      `INSERT INTO content_hidden_users (type, content_id, user_id) VALUES ${values}`,
+    )
+      .bind(...validIds.flatMap((uid) => [type, id, uid]))
+      .run()
+  }
+
+  // 回读库中真实结果（不回显请求体，丢弃了哪些 user_id 也能看出来）
+  const { results: finalRows } = await c.env.DB.prepare(
+    'SELECT user_id FROM content_hidden_users WHERE type = ? AND content_id = ? ORDER BY user_id',
+  )
+    .bind(type, id)
+    .all()
+
+  return c.json({ hidden_for_user_ids: finalRows.map((r) => r.user_id) })
+})

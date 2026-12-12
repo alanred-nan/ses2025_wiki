@@ -289,18 +289,115 @@ function renderContentRow(meta, row) {
     }
   })
 
+  // ---- 定向隐藏（契约 §4.8）----
+  // 整组覆盖语义：面板里勾完点保存，一次提交完整名单。
+  const hiddenIds = Array.isArray(row.hidden_for_user_ids) ? row.hidden_for_user_ids : []
+  const hidePanel = el('div', { class: 'hide-panel', hidden: true })
+  const hideBtn = el('button', {
+    class: 'btn btn-ghost',
+    type: 'button',
+    text: hiddenIds.length > 0 ? `对 ${hiddenIds.length} 人隐藏` : '对谁隐藏',
+  })
+
+  hideBtn.addEventListener('click', async () => {
+    if (!hidePanel.hidden) {
+      hidePanel.hidden = true
+      hideBtn.textContent = hiddenIds.length > 0 ? `对 ${hiddenIds.length} 人隐藏` : '对谁隐藏'
+      return
+    }
+    hidePanel.hidden = false
+    hideBtn.textContent = '收起'
+    await renderHidePanel(meta, row, hiddenIds, hidePanel, hideBtn)
+  })
+
   return el('article', { class: 'item' }, [
     el('div', { class: 'item-head' }, [
       el('span', { class: 'item-title', text: meta.titleOf(row) }),
       el('span', { class: `tag tag-${current}`, text: visibilityLabel(current) }),
+      hiddenIds.length > 0
+        ? el('span', { class: 'tag tag-admin_only', text: `对 ${hiddenIds.length} 人隐藏` })
+        : null,
       el('span', { class: 'muted small', text: row.author_email ?? '' }),
       el('span', { class: 'muted small', text: formatTime(row.created_at) }),
     ]),
     el('div', { class: 'item-foot' }, [
       el('span', { class: 'muted small', text: '可见性' }),
       select,
+      hideBtn,
     ]),
+    hidePanel,
   ])
+}
+
+/**
+ * 渲染「对谁隐藏」面板：用户列表 + 勾选框 + 保存。
+ *
+ * 为什么每次展开都重新拉用户列表：用户可能刚注册/被删，
+ * 用缓存会让管理员在旧名单上操作。这一页不是高频操作，不值得为此做缓存失效。
+ */
+async function renderHidePanel(meta, row, currentHidden, panel, btn) {
+  panel.replaceChildren(loadingState('加载用户列表…'))
+
+  let users = []
+  try {
+    const data = await request('/api/admin/users?limit=100&offset=0')
+    users = data.users ?? []
+  } catch (err) {
+    panel.replaceChildren(
+      el('p', { class: 'muted small', text: err.message ?? '用户列表加载失败' }),
+    )
+    return
+  }
+
+  const hiddenSet = new Set(currentHidden)
+  const boxes = []
+
+  const list = el('div', { class: 'hide-users' })
+  for (const u of users) {
+    const box = el('input', { type: 'checkbox', value: String(u.id) })
+    box.checked = hiddenSet.has(u.id)
+    boxes.push(box)
+    list.append(
+      el('label', { class: 'hide-user' }, [
+        box,
+        el('span', { text: `${u.email}（${roleLabel(u.role)}）` }),
+      ]),
+    )
+  }
+
+  const status = el('span', { class: 'muted small', text: '' })
+  const saveBtn = el('button', { class: 'btn btn-primary', type: 'button', text: '保存名单' })
+
+  saveBtn.addEventListener('click', async () => {
+    const selected = boxes.filter((b) => b.checked).map((b) => Number(b.value))
+    saveBtn.disabled = true
+    status.textContent = '保存中…'
+    try {
+      const data = await request(`/api/content/${contentState.type}/${row.id}/hidden`, {
+        method: 'PATCH',
+        body: { user_ids: selected },
+      })
+      const result = data.hidden_for_user_ids ?? []
+      row.hidden_for_user_ids = result
+      status.textContent = ''
+      btn.textContent = result.length > 0 ? `对 ${result.length} 人隐藏` : '对谁隐藏'
+      toast(result.length > 0 ? `已对 ${result.length} 人隐藏` : '已取消全部隐藏')
+      // 重新拉列表，让顶部的标记与过滤后的视图保持一致
+      loadContent()
+    } catch (err) {
+      if (err.status === 403) toast('你没有管理员权限', 'err')
+      else if (err.status === 404) toast('内容不存在或类型不对', 'err')
+      else toast(err.message ?? '保存失败', 'err')
+      status.textContent = '保存失败'
+      saveBtn.disabled = false
+    }
+  })
+
+  panel.replaceChildren(
+    el('p', { class: 'muted small', text: '勾选的人将看不到这条内容（列表与详情都看不到）。不勾任何人 = 全部可见。' }),
+    list,
+    el('div', { class: 'actions' }, [saveBtn, status]),
+  )
 }
 
 function visibilityLabel(value) {

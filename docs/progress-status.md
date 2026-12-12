@@ -20,7 +20,9 @@
 
 **W7 补遗已完成：管理后台上线 —— 网页上可改用户角色、可调内容可见性三档（43 条接口用例 + 22 条界面用例全过）。** 此前用户权限只能靠 curl 改，是个真实缺口。
 
-**W8 已完成（收官）：保存快照、`token_version`、安全响应头、运维/使用/复盘三份文档。全量回归 274 条全绿。** W1–W8 的 🔴 任务已全部清零。
+**W8 已完成（收官）：保存快照、`token_version`、安全响应头、运维/使用/复盘三份文档。**
+
+**W8 补遗：内容定向隐藏 —— 新闻/纪传/编年现在可以「对指定用户隐藏」，补上了与讨论区之间的能力差。全量回归 310 条全绿。**
 
 下一站：**W8（版本快照 + 安全收口）** —— `revisions` 表、`token_version`、运维文档（部署/回滚/D1 备份）。
 
@@ -56,7 +58,8 @@
 | **W4** | 两个 Wiki 栏目 + XSS 净化 | 🔴 | 6h | ✅ **完成** | `src/wiki.js` 用路由工厂生成两类×4 端点，权限逻辑只写一遍；**单条详情把可见性写进同一条 SQL**（不可见=不存在=404）；PUT 走 `guardOwnership`，`updated_at` 手写；非 admin 不得设 `admin_only`。前端 `public/js/markdown.js`：`marked → DOMPurify → innerHTML` 单一路径 + 白名单 + 链接硬化；编辑/预览双栏 + 保存前二次确认。**35 条真表越权 + 42 条 XSS 用例全过**（契约 §12 / §13） |
 | **W7** | `feedbacks` + 管理后台 | 🔴 | 6h | ✅ **完成** | `src/feedback.js`：三个端点，写权限 co-creator+、**读与标记仅 admin**（提交者本人在列表接口上也看不到自己的，契约 §4.6.4）。`resolved_at` 用单条 `UPDATE ... CASE` 判定，重复标记保留首次时间。前端 `feedback.html` + `js/feedback.js`：提交表单 + admin 面板（状态筛选/分页/标记），四类身份三态显隐 jsdom 实测。**45 条真表用例全过**（契约 §14） |
 | **W7-补** | 管理后台：用户权限 + 内容可见性 | 🔴 | 2h | ✅ **完成** | `src/content.js`：`PATCH /api/content/:type/:id/visibility`，表名只经 `CONTENT_TYPES` 白名单，type 越界一律 404（含注入式字符串）；不碰 `updated_at`。前端 `admin.html` + `js/admin.js`：用户角色下拉（409 不可降最后一个 admin 时回滚）+ 内容可见性三档切换（新闻/纪传/编年分页列表）。导航「管理」仅 admin 可见。**43 条接口用例 + 22 条 jsdom 界面用例全过**（契约 §16） |
-| **W8** | 快照 + 安全收口 + 运维文档 | 🔴 | 5h | ✅ **完成** | `revisions` 表 + 迁移 0002；Wiki 的 PUT 与三类内容的 DELETE 均存**旧内容**快照（只存不展示，静默失败不阻断主流程）。`users.token_version` + JWT `tv`：改角色递增，旧 token 立即 401（重复设同角色不递增，不无故踢人）。安全响应头四项（nosniff / DENY / Referrer-Policy / CSP）。文档：`operations.md`（部署/备份/回滚/排障）、`user-guide.md`、`retrospective.md`。**24 条用例全过，全量回归 274 条全绿** |
+| **W8** | 快照 + 安全收口 + 运维文档 | 🔴 | 5h | ✅ **完成** | `revisions` 表 + 迁移 0002；Wiki 的 PUT 与三类内容的 DELETE 均存**旧内容**快照（只存不展示，静默失败不阻断主流程）。`users.token_version` + JWT `tv`：改角色递增，旧 token 立即 401（重复设同角色不递增，不无故踢人）。安全响应头四项（nosniff / DENY / Referrer-Policy / CSP）。文档：`operations.md`（部署/备份/回滚/排障）、`user-guide.md`、`retrospective.md`。**24 条用例全过** |
+| **W8-补** | 内容定向隐藏（按用户） | 🔴 | 2.5h | ✅ **完成** | 此前新闻/纪传/编年只有**角色档位**（public/internal/admin_only），无法表达「除了张三其他人都能看」。新增 `content_hidden_users` 表 + 迁移 0003，沿用讨论区 §4.5.8 的定向静音语义。`PATCH /api/content/:type/:id/hidden` 整组覆盖；**列表与详情都叠加过滤**（只过滤列表 = 被隐藏者直读详情可绕过）。与 visibility 取「或」。管理页每条内容可展开勾选面板。**36 条接口用例 + 11 条界面用例全过** |
 
 **图例**：✅ 完成 · 🟡 部分完成 · ❌ 未开始
 
@@ -212,6 +215,7 @@ ses2025_wiki/
 │   ├── verify-w4-wiki.sh      ✅ W4 越权验收（35 条）
 │   ├── verify-w7-feedback.sh  ✅ W7 反馈验收（45 条）
 │   ├── verify-w7-visibility.sh ✅ W7 可见性验收（43 条）
+│   ├── verify-hidden-users.sh ✅ 内容定向隐藏验收（36 条）
 │   └── verify-xss.mjs         ✅ W4 XSS 用例集（42 条）
 └── src/
     ├── index.js               ✅ /api/health + signup + login + me + news + posts + admin 挂载
