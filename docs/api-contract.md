@@ -234,6 +234,7 @@ public | internal | admin_only
 |---|---|---|---|---|
 | GET | `/api/news?limit=5&offset=0` | 否（按可见性收窄） | — | `{ "news": [ NewsItem ], "total": 37 }` |
 | POST | `/api/news` | 是 + `co-creator`/`admin` | `{ "time": "...", "location": "", "content": "...", "visibility": "public" }` | `201 { "news": NewsItem }` |
+| PUT | `/api/news/:id` | 是 + `co-creator`/`admin`，且归属校验（本人或 admin） | 同 POST | `200 { "news": NewsItem }` |
 
 ```json
 // NewsItem
@@ -245,6 +246,16 @@ public | internal | admin_only
 - `content` 上限 5000 字符；`time` 必须是 ISO 8601（服务端归一化为 UTC `...Z`，纯数字字符串一律拒绝）；`location` 可空、上限 200；`visibility` 缺省 `public`。
 - 未登录只能拿到 `public`；登录非 admin 为 `public + internal`；`admin` 不过滤。`total` 与列表用同一套过滤条件。
 - 失败：`400`｜`401`｜`403`（`read-only` 尝试写入）｜`500`。
+
+#### `PUT /api/news/:id` — 编辑（§4.2 补充，已实现）
+
+- **整条覆盖**，不是字段级 patch；请求体形状与 POST **完全相同**（`time`/`content` 必填，`location`/`visibility` 可选）。
+- 鉴权：`co-creator+` **且** 过 `guardOwnership` —— 属于别人 → `403`；对自己不可见 → `404`（不泄露存在性）；`admin` 放行。
+- **`author_id` 不被修改**：编辑不改变原作者，即使 admin 替人改也不变。
+- 写入前存一份**旧内容快照**（§8/W8），保留「改成这样之前是什么样」。
+- **不修改 `created_at`**；`news_events` 表没有 `updated_at` 列，因此编辑后没有额外时间戳可看。
+- 没有 `GET /api/news/:id`：新闻只能在列表里读与改，前端因而采用**内联编辑**。
+- 失败：`400`｜`401`｜`403`｜`404`（不存在或不可见）。
 
 ### 4.3 W4：传记 / 事件记录（整篇 Markdown，PUT 全覆盖）✅ 已实现（`src/wiki.js`，验收记录见 §12）
 
@@ -1275,3 +1286,47 @@ curl -s -X POST https://<域名>/api/login \
 
 > 为什么单独验登录：登录是所有功能的前提，而且它恰好是最容易被 schema 变更
 > 打挂的接口（要读新列、要走密码校验）。
+
+---
+
+## 20. 新闻编辑验收记录（契约 §4.2 `PUT /api/news/:id`）
+
+> 验收脚本：`scripts/verify-news-edit.sh`（23 条）；界面另用 jsdom 验证 17 条。
+
+| 用例 | 期望 | 结果 |
+|---|---|---|
+| 匿名 / `read-only` | `401` / `403` | ✅ |
+| 他人（非本人、非 admin） | `403` | ✅ |
+| 本人 / admin | `200` | ✅ |
+| 对已收窄为 `admin_only` 的新闻，非 admin 编辑 | `404`（不泄露存在性） | ✅ |
+| `time` 非法 / 纯数字 / `content` 空 / 超 5000 / `visibility` 非法 | `400` | ✅ |
+| 不存在 id / 非整数 id | `404` | ✅ |
+| 整条覆盖：时间、内容更新，未传的 `location` 归一为 `null` | 正确 | ✅ |
+| **`author_id` 不变**（admin 替人改也不改原作者） | 不变 | ✅ |
+| **`created_at` 不变** | 不变 | ✅ |
+| 编辑写入**旧内容**快照 | `revisions` 有记录 | ✅ |
+
+界面（内联编辑）：
+
+| 用例 | 结果 |
+|---|---|
+| 本人条目有「编辑」与「删除」按钮 | ✅ |
+| 点「编辑」原地变表单，预填原时间/地点/内容/可见性 | ✅ |
+| 保存后回填服务端返回的新内容并切回只读 | ✅ |
+| 「取消」还原只读且不改数据 | ✅ |
+| 他人条目**没有**「编辑」按钮 | ✅ |
+
+### 20.1 顺带修复的一个真实 bug
+
+验收时发现 **admin 拉列表直接 500**（本地库内容一多就复现）：
+
+```
+D1_ERROR: too many SQL variables at offset 291
+```
+
+原因是 W8 补的定向隐藏里，`loadHiddenUsers` 用
+`WHERE type = ? AND content_id IN (?,?,?,…)`，一页 100 条就产生 100+ 个
+SQL 变量，超出 SQLite 上限，整个列表接口挂掉。
+
+已改为**一次查该类型的全部隐藏记录**（这张表只有 admin 主动点名才有行，本来就很小），
+在内存里分组。这类 bug 在内容量小时测不出来 —— **验收必须跑满一页数据**。

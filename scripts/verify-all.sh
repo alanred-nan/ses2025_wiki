@@ -22,7 +22,11 @@ run_suite() { # run_suite <显示名> <命令...>
   local out
   out=$("$@" 2>&1)
   local line
-  line=$(echo "$out" | grep -oE '(通过 [0-9]+ 条，失败 [0-9]+ 条|PASS=[0-9]+ FAIL=[0-9]+)' | tail -1)
+  # 三种输出格式都要认：
+  #   "=== 结果：通过 45 条，失败 0 条 ==="   （sh 套件）
+  #   "PASS=29 FAIL=0"                      （早期 sh 套件）
+  #   "=== 通过 15，失败 0 ==="              （node 套件）
+  line=$(echo "$out" | grep -oE '(通过 [0-9]+( 条)?，失败 [0-9]+( 条)?|PASS=[0-9]+ FAIL=[0-9]+)' | tail -1)
   if [ -z "$line" ]; then
     echo "  ⚠️  未解析到结果，原样输出尾部："
     echo "$out" | tail -5
@@ -44,6 +48,8 @@ run_suite() { # run_suite <显示名> <命令...>
 
 run_suite "W8 快照 + token_version" bash scripts/verify-w8-snapshot-token.sh
 run_suite "内容定向隐藏"            bash scripts/verify-hidden-users.sh
+run_suite "新闻编辑"                 bash scripts/verify-news-edit.sh
+run_suite "预览样式"                 node scripts/verify-preview-style.mjs
 run_suite "W7 反馈"                 bash scripts/verify-w7-feedback.sh
 run_suite "W7 内容可见性"           bash scripts/verify-w7-visibility.sh
 run_suite "W3 新闻"                 bash scripts/verify-w3-news.sh

@@ -10,7 +10,11 @@
     <header id="nav"></header>
     <main>
       <h1>新闻</h1>
-      <p class="muted">按发生时间倒序。visible 取决于你的登录状态与角色。</p>
+      <p class="muted">按发生时间倒序。看得到的内容取决于你的登录状态与角色。</p>
+
+      <!-- 发布区：由 JS 根据角色显示（co-creator+ 才渲染） -->
+      <section id="news-composer" hidden></section>
+
       <div id="news-list" class="list" aria-live="polite"></div>
     </main>
     <script type="module" src="/js/news.js"></script>

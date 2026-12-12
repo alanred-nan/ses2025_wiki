@@ -145,7 +145,7 @@ newsRoutes.get('/news', async (c) => {
   // admin 额外拿到隐藏名单，管理页才能展示与编辑（契约 §4.8）
   let hiddenMap = new Map()
   if (normalizeRole(user?.role) === 'admin' && results.length > 0) {
-    hiddenMap = await loadHiddenUsers(c.env, 'news', results.map((r) => r.id))
+    hiddenMap = await loadHiddenUsers(c.env, 'news')
   }
 
   return c.json({
@@ -162,6 +162,58 @@ newsRoutes.get('/news', async (c) => {
 // POST /api/news —— 发布（co-creator 及以上）
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// 入参校验（POST 与 PUT 共用）
+// ---------------------------------------------------------------------------
+
+/**
+ * 解析新闻载荷。POST 与 PUT 形状完全相同，因此校验只写一遍 ——
+ * 两套实现最容易出现「新建时校验严、编辑时校验宽」的不一致。
+ *
+ * @returns {{time:string, content:string, location:string|null, visibility:string} | {error:string}}
+ */
+function readNewsBody(body) {
+  const time = normalizeTime(body.time)
+  if (!time) return { error: 'time must be a valid ISO 8601 string' }
+
+  if (typeof body.content !== 'string') {
+    return { error: 'content must be a string' }
+  }
+  const content = body.content.trim()
+  if (content.length === 0) return { error: 'content must not be empty' }
+  if (content.length > CONTENT_MAX) {
+    return { error: `content must be at most ${CONTENT_MAX} characters` }
+  }
+
+  // location 可空（契约 §4.2）：缺省/null 存 NULL，空串也归一成 NULL
+  let location = null
+  if (body.location !== undefined && body.location !== null) {
+    if (typeof body.location !== 'string') {
+      return { error: 'location must be a string' }
+    }
+    const trimmed = body.location.trim()
+    if (trimmed.length > LOCATION_MAX) {
+      return { error: `location must be at most ${LOCATION_MAX} characters` }
+    }
+    location = trimmed.length > 0 ? trimmed : null
+  }
+
+  // visibility 缺省 public；显式给出则必须在枚举内（DB 的 CHECK 也兜底）
+  let visibility = 'public'
+  if (body.visibility !== undefined && body.visibility !== null) {
+    if (!VISIBILITIES.includes(body.visibility)) {
+      return { error: `visibility must be one of ${VISIBILITIES.join(', ')}` }
+    }
+    visibility = body.visibility
+  }
+
+  return { time, content, location, visibility }
+}
+
+// ---------------------------------------------------------------------------
+// POST /api/news —— 发布（co-creator 及以上）
+// ---------------------------------------------------------------------------
+
 newsRoutes.post('/news', requireAuth, async (c) => {
   const user = c.get('currentUser')
 
@@ -173,39 +225,9 @@ newsRoutes.post('/news', requireAuth, async (c) => {
   const body = await readJsonBody(c)
   if (!body) return validationError(c, 'Request body must be a JSON object')
 
-  const time = normalizeTime(body.time)
-  if (!time) return validationError(c, 'time must be a valid ISO 8601 string')
-
-  if (typeof body.content !== 'string') {
-    return validationError(c, 'content must be a string')
-  }
-  const content = body.content.trim()
-  if (content.length === 0) return validationError(c, 'content must not be empty')
-  if (content.length > CONTENT_MAX) {
-    return validationError(c, `content must be at most ${CONTENT_MAX} characters`)
-  }
-
-  // location 可空（契约 §4.2）：缺省/null 存 NULL，空串也归一成 NULL
-  let location = null
-  if (body.location !== undefined && body.location !== null) {
-    if (typeof body.location !== 'string') {
-      return validationError(c, 'location must be a string')
-    }
-    const trimmed = body.location.trim()
-    if (trimmed.length > LOCATION_MAX) {
-      return validationError(c, `location must be at most ${LOCATION_MAX} characters`)
-    }
-    location = trimmed.length > 0 ? trimmed : null
-  }
-
-  // visibility 缺省 public；显式给出则必须在枚举内（DB 的 CHECK 也兜底）
-  let visibility = 'public'
-  if (body.visibility !== undefined && body.visibility !== null) {
-    if (!VISIBILITIES.includes(body.visibility)) {
-      return validationError(c, `visibility must be one of ${VISIBILITIES.join(', ')}`)
-    }
-    visibility = body.visibility
-  }
+  const parsed = readNewsBody(body)
+  if (parsed.error) return validationError(c, parsed.error)
+  const { time, content, location, visibility } = parsed
 
   // author_id 只取服务端回查到的 id —— body 里的 author_id 被彻底忽略（契约 §4.2）
   const row = await c.env.DB.prepare(
@@ -225,6 +247,57 @@ newsRoutes.post('/news', requireAuth, async (c) => {
     },
     201,
   )
+})
+
+// ---------------------------------------------------------------------------
+// PUT /api/news/:id —— 编辑（本人或 admin，契约 §4.2）
+// ---------------------------------------------------------------------------
+
+newsRoutes.put('/news/:id', requireAuth, async (c) => {
+  const user = c.get('currentUser')
+  if (!hasRoleAtLeast(user, 'co-creator')) {
+    return fail(c, 403, 'FORBIDDEN', 'co-creator role required')
+  }
+
+  const id = Number(c.req.param('id'))
+  if (!Number.isInteger(id) || id <= 0) return fail(c, 404, 'NOT_FOUND', 'Not found')
+
+  // 归属与可见性一次校完：不可见→404、他人内容→403、admin→放行
+  const guard = await guardOwnership(c, 'news', id)
+  if (!guard.ok) return ownershipError(c, guard)
+
+  const body = await readJsonBody(c)
+  if (!body) return validationError(c, 'Request body must be a JSON object')
+
+  const parsed = readNewsBody(body)
+  if (parsed.error) return validationError(c, parsed.error)
+  const { time, content, location, visibility } = parsed
+
+  // 快照（W8）：存一份**旧内容**，补上「后写覆盖丢内容」。
+  // 必须自己回查完整行 —— guard.row 只含 id / author_id / visibility。
+  await snapshotBeforeWrite(c.env, 'news', id, user.id)
+
+  // 注意：**不改 author_id**（编辑不改变原作者），也不改 created_at。
+  // news_events 表没有 updated_at 列，所以编辑后没有额外时间戳。
+  await c.env.DB.prepare(
+    `UPDATE news_events
+        SET time = ?, location = ?, content = ?, visibility = ?
+      WHERE id = ?`,
+  )
+    .bind(time, location, content, visibility, id)
+    .run()
+
+  // 回读一次，保证响应反映库中事实（不靠拼请求体）
+  const row = await c.env.DB.prepare(
+    `SELECT n.id, n.time, n.location, n.content, n.author_id,
+            u.email AS author_email, n.visibility, n.created_at
+       FROM news_events n JOIN users u ON u.id = n.author_id
+      WHERE n.id = ?`,
+  )
+    .bind(id)
+    .first()
+
+  return c.json({ news: toNews(row) })
 })
 
 // ---------------------------------------------------------------------------

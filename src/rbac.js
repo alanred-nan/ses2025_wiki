@@ -185,22 +185,24 @@ export function getHiddenFilter(user, type, idColumn = 'id') {
 }
 
 /**
- * 读取某条内容的隐藏名单（仅 admin 用，给管理界面展示）。
+ * 读取某个类型下全部内容的隐藏名单（仅 admin 用，给管理界面展示）。
+ *
+ * 为什么**不**按 contentIds 做 `IN (?,?,...)`：一页最多 100 条，加上 type 参数
+ * 很容易超出 SQLite 的变量上限（"too many SQL variables"），整个列表接口会 500。
+ * 这里改为一次取整个 type 的隐藏记录（该表本来就很小 —— 只有 admin 主动点过
+ * 名才会有行），然后在内存里分组。
  *
  * @param {object} env
  * @param {string} type
- * @param {number[]} contentIds
  * @returns {Promise<Map<number, number[]>>} content_id → 被隐藏的 user_id 列表
  */
-export async function loadHiddenUsers(env, type, contentIds) {
-  if (!isContentType(type) || contentIds.length === 0) return new Map()
+export async function loadHiddenUsers(env, type) {
+  if (!isContentType(type)) return new Map()
 
-  const placeholders = contentIds.map(() => '?').join(',')
   const { results } = await env.DB.prepare(
-    `SELECT content_id, user_id FROM content_hidden_users
-      WHERE type = ? AND content_id IN (${placeholders})`,
+    'SELECT content_id, user_id FROM content_hidden_users WHERE type = ?',
   )
-    .bind(type, ...contentIds)
+    .bind(type)
     .all()
 
   return results.reduce((map, row) => {

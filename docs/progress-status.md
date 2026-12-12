@@ -60,6 +60,8 @@
 | **W7-补** | 管理后台：用户权限 + 内容可见性 | 🔴 | 2h | ✅ **完成** | `src/content.js`：`PATCH /api/content/:type/:id/visibility`，表名只经 `CONTENT_TYPES` 白名单，type 越界一律 404（含注入式字符串）；不碰 `updated_at`。前端 `admin.html` + `js/admin.js`：用户角色下拉（409 不可降最后一个 admin 时回滚）+ 内容可见性三档切换（新闻/纪传/编年分页列表）。导航「管理」仅 admin 可见。**43 条接口用例 + 22 条 jsdom 界面用例全过**（契约 §16） |
 | **W8** | 快照 + 安全收口 + 运维文档 | 🔴 | 5h | ✅ **完成** | `revisions` 表 + 迁移 0002；Wiki 的 PUT 与三类内容的 DELETE 均存**旧内容**快照（只存不展示，静默失败不阻断主流程）。`users.token_version` + JWT `tv`：改角色递增，旧 token 立即 401（重复设同角色不递增，不无故踢人）。安全响应头四项（nosniff / DENY / Referrer-Policy / CSP）。文档：`operations.md`（部署/备份/回滚/排障）、`user-guide.md`、`retrospective.md`。**24 条用例全过** |
 | **W8-补** | 内容定向隐藏（按用户） | 🔴 | 2.5h | ✅ **完成** | 此前新闻/纪传/编年只有**角色档位**（public/internal/admin_only），无法表达「除了张三其他人都能看」。新增 `content_hidden_users` 表 + 迁移 0003，沿用讨论区 §4.5.8 的定向静音语义。`PATCH /api/content/:type/:id/hidden` 整组覆盖；**列表与详情都叠加过滤**（只过滤列表 = 被隐藏者直读详情可绕过）。与 visibility 取「或」。管理页每条内容可展开勾选面板。**36 条接口用例 + 11 条界面用例全过** |
+| **补** | 新闻内联编辑 | 🔴 | 1.5h | ✅ **完成** | 新闻此前只能发和删、**不能改**（契约 §4.2 只有 GET/POST/DELETE），时间写错只能删了重发、id 与 `created_at` 全部丢失。新增 `PUT /api/news/:id`：走 `guardOwnership`、`co-creator+`、写旧内容快照、**不改 `author_id` 与 `created_at`**。POST/PUT 共用 `readNewsBody` 校验，避免两套口径。前端改为**内联编辑**（新闻无详情端点，跳页还得先造一个）。**23 条接口用例 + 17 条界面用例全过**（契约 §20） |
+| **补** | 编辑器预览样式修复 | ⚪ | 0.3h | ✅ **完成** | 预览容器只写了 `md-preview`，漏了 `md-body`，导致 Markdown 元素的排版样式（h1/p/blockquote/code/table）全部不生效 —— 看起来像「实时渲染有误」。新增 `verify-preview-style.mjs`（15 条）防回归 |
 
 **图例**：✅ 完成 · 🟡 部分完成 · ❌ 未开始
 

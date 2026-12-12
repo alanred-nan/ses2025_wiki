@@ -159,7 +159,7 @@ function makeWikiRouter(spec) {
     // admin 额外拿到隐藏名单，管理页才能展示与编辑（契约 §4.8）
     let hiddenMap = new Map()
     if (normalizeRole(user?.role) === 'admin' && results.length > 0) {
-      hiddenMap = await loadHiddenUsers(c.env, type, results.map((r) => r.id))
+      hiddenMap = await loadHiddenUsers(c.env, type)
     }
 
     return c.json({

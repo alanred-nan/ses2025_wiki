@@ -27,7 +27,8 @@
     "db:export": "wrangler d1 export class-history --remote --output=backup.sql",
     "db:export:local": "wrangler d1 export class-history --local --output=backup-local.sql",
     "verify:hidden": "bash scripts/verify-hidden-users.sh",
-    "verify:preview": "node scripts/verify-preview-style.mjs"
+    "verify:preview": "node scripts/verify-preview-style.mjs",
+    "verify:news:edit": "bash scripts/verify-news-edit.sh"
   },
   "dependencies": {
     "dompurify": "3.5.1",

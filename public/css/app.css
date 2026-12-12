@@ -465,3 +465,20 @@ textarea[aria-invalid='true'] {
     min-width: 0;
   }
 }
+
+/* ------------------------------------------------------ 新闻内联编辑 */
+
+.news-form { margin: 0 0 16px; }
+.news-form .field { margin-bottom: 10px; }
+.news-form textarea {
+  width: 100%;
+  font-family: inherit;
+  font-size: 15px;
+  line-height: 1.6;
+  resize: vertical;
+}
+/* 列表里内联展开的编辑表单：不要卡片外边框，避免与所在的 item 冲突 */
+.item > .news-form.card {
+  margin: 8px 0 0;
+  border-color: #2e2e2e;
+}
