@@ -1,19 +1,19 @@
 /* ============================================================================
    public/css/app.css —— 全站样式
-   配色依据 concept/Frontend_page_design.md：
-     主题色 #ffac37 / 悬停 #FF8D29 / 背景 #FFFCEF
+   深色主题：纯黑底 #000 / 橙红边框 #F78A52 / 白字
    ========================================================================== */
 
 :root {
-  --brand: #ffac37;
-  --brand-strong: #ff8d29;
-  --brand-press: #e0761a;
-  --bg: #fffcef;
-  --ink: #2b2118;
-  --muted: #8a7b6d;
-  --line: #f0dfc0;
-  --ok: #2e7d32;
-  --err: #c62828;
+  --brand: #f78a52;
+  --brand-strong: #ff9d6b;
+  --brand-press: #e0763c;
+  --bg: #000000;
+  --ink: #ffffff;
+  --muted: #a89a8e;
+  --line: #f78a52;
+  --surface: #131313;
+  --ok: #4caf50;
+  --err: #ff6b6b;
   --radius: 10px;
 }
 
@@ -26,13 +26,16 @@ body {
   font: 16px/1.6 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
 }
 
-a { color: var(--brand-strong); text-decoration: none; }
+a { color: var(--brand); text-decoration: none; }
 a:hover { text-decoration: underline; }
+
+/* 浏览器原生控件（下拉/日期/滚动条）跟随深色 */
+:root { color-scheme: dark; }
 
 /* ------------------------------------------------------------------ 导航 */
 
 .nav {
-  background: #fff;
+  background: var(--bg);
   border-bottom: 1px solid var(--line);
   position: sticky;
   top: 0;
@@ -82,7 +85,7 @@ h1 { font-size: 24px; margin: 0 0 4px; }
 h2 { font-size: 19px; margin: 28px 0 12px; }
 .muted { color: var(--muted); }
 .card {
-  background: #fff;
+  background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
   padding: 16px;
@@ -96,29 +99,31 @@ h2 { font-size: 19px; margin: 28px 0 12px; }
   justify-content: center;
   gap: 6px;
   padding: 9px 18px;
-  border: 1px solid transparent;
+  border: 1px solid var(--brand);
   border-radius: var(--radius);
   background: var(--brand);
-  color: #fff;
+  color: #1a0d06;
   font-size: 15px;
+  font-weight: 600;
   font-family: inherit;
   cursor: pointer;
-  transition: background 0.15s ease;
+  transition: background 0.15s ease, color 0.15s ease;
 }
 .btn:hover { background: var(--brand-strong); text-decoration: none; }
 .btn:active { background: var(--brand-press); }
 .btn:disabled,
 .btn[aria-disabled='true'] {
-  background: #d8cfc2;
-  color: #fff;
+  background: transparent;
+  border-color: #4a3a30;
+  color: #6b5c52;
   cursor: not-allowed;
 }
 .btn-ghost {
   background: transparent;
-  color: var(--brand-strong);
-  border-color: var(--line);
+  color: var(--brand);
+  border-color: var(--brand);
 }
-.btn-ghost:hover { background: #fff4e2; }
+.btn-ghost:hover { background: rgba(247, 138, 82, 0.14); }
 
 /* ------------------------------------------------------------------ 表单 */
 
@@ -134,16 +139,18 @@ select {
   padding: 9px 12px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: #fff;
+  background: var(--bg);
   font: inherit;
   color: var(--ink);
 }
+input::placeholder,
+textarea::placeholder { color: #6b5c52; }
 input:focus,
 textarea:focus,
 select:focus {
   outline: none;
   border-color: var(--brand-strong);
-  box-shadow: 0 0 0 3px rgba(255, 141, 41, 0.18);
+  box-shadow: 0 0 0 3px rgba(247, 138, 82, 0.28);
 }
 input[aria-invalid='true'],
 textarea[aria-invalid='true'] {
@@ -161,7 +168,7 @@ textarea[aria-invalid='true'] {
 
 .list { display: flex; flex-direction: column; gap: 12px; }
 .item {
-  background: #fff;
+  background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
   padding: 14px 16px;
@@ -179,20 +186,21 @@ textarea[aria-invalid='true'] {
   display: inline-block;
   padding: 1px 8px;
   border-radius: 999px;
-  background: #fff1d6;
-  color: var(--brand-press);
+  background: rgba(247, 138, 82, 0.16);
+  color: var(--brand);
+  border: 1px solid rgba(247, 138, 82, 0.45);
   font-size: 12px;
   font-weight: 600;
 }
-.tag-admin_only { background: #ffe1e1; color: #b3261e; }
-.tag-internal { background: #fff1d6; color: var(--brand-press); }
-.tag-public { background: #e7f5e8; color: #2e7d32; }
+.tag-admin_only { background: rgba(255, 107, 107, 0.16); color: #ff8a8a; border-color: rgba(255, 107, 107, 0.5); }
+.tag-internal { background: rgba(247, 138, 82, 0.16); color: var(--brand); border-color: rgba(247, 138, 82, 0.45); }
+.tag-public { background: rgba(76, 175, 80, 0.16); color: #7fd684; border-color: rgba(76, 175, 80, 0.45); }
 .item-content {
   white-space: pre-wrap;
   word-break: break-word;
   overflow-wrap: anywhere;
 }
-.item-sep { color: #d9cbb6; padding: 0 4px; }
+.item-sep { color: #4a3a30; padding: 0 4px; }
 
 /* ------------------------------------------------------------------ 空/加载 */
 
@@ -200,7 +208,7 @@ textarea[aria-invalid='true'] {
   text-align: center;
   padding: 48px 16px;
   color: var(--muted);
-  background: #fff;
+  background: var(--surface);
   border: 1px dashed var(--line);
   border-radius: var(--radius);
 }
@@ -222,7 +230,7 @@ textarea[aria-invalid='true'] {
   border-radius: var(--radius);
   color: #fff;
   font-size: 14px;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.6);
   max-width: 80vw;
 }
 .toast-ok { background: var(--ok); }
@@ -271,7 +279,7 @@ textarea[aria-invalid='true'] {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   padding: 12px 16px;
-  background: #fffdf7;
+  background: var(--surface);
   min-height: 320px;
   max-height: 60vh;
   overflow: auto;
@@ -295,18 +303,20 @@ textarea[aria-invalid='true'] {
   margin: 0.8em 0;
   padding: 6px 14px;
   border-left: 3px solid var(--brand);
-  color: #5c5045;
-  background: #fff8ea;
+  color: #c9bdb3;
+  background: rgba(247, 138, 82, 0.08);
 }
 .md-body code {
-  background: #f6efe2;
+  background: #1f1f1f;
+  color: #ffb98f;
   padding: 1px 5px;
   border-radius: 4px;
   font-size: 0.92em;
 }
 .md-body pre {
-  background: #2b2118;
-  color: #f6efe2;
+  background: #131313;
+  border: 1px solid #2e2e2e;
+  color: #e8e0d8;
   padding: 12px 14px;
   border-radius: var(--radius);
   overflow: auto;
@@ -314,6 +324,84 @@ textarea[aria-invalid='true'] {
 .md-body pre code { background: none; padding: 0; color: inherit; }
 .md-body table { border-collapse: collapse; width: 100%; margin: 0.8em 0; }
 .md-body th, .md-body td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; }
-.md-body th { background: #fff4e2; }
+.md-body th { background: rgba(247, 138, 82, 0.12); }
 .md-body img { max-width: 100%; height: auto; border-radius: 6px; }
 .md-body a { text-decoration: underline; }
+
+/* ------------------------------------------------------ 讨论区（W6 补） */
+
+/* 已隐藏条目：admin 仍可见，用降透明度 + 虚线区分（可逆软隐藏） */
+.post.is-hidden,
+.reply.is-hidden {
+  opacity: 0.55;
+  border-style: dashed;
+}
+
+.replies {
+  margin-top: 12px;
+  padding-left: 14px;
+  border-left: 2px solid rgba(247, 138, 82, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.reply {
+  padding: 8px 0 8px 12px;
+  border-left: 1px solid #2e2e2e;
+}
+.reply .item-content { font-size: 15px; }
+
+.reply-form {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed #2e2e2e;
+}
+.reply-form textarea {
+  min-height: 64px;
+  font-size: 14px;
+}
+.reply-form .actions { margin-top: 6px; }
+
+/* 发帖区与列表之间留白 */
+#composer { margin-bottom: 20px; }
+
+/* 小号按钮（隐藏/恢复/发送回复） */
+.btn.small {
+  padding: 3px 10px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+/* admin 的隐藏设置面板 */
+.hide-panel {
+  margin-top: 10px;
+  padding: 8px 12px;
+  border: 1px dashed #2e2e2e;
+  border-radius: var(--radius);
+}
+.hide-panel summary {
+  cursor: pointer;
+  user-select: none;
+}
+.hide-panel .hide-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0;
+}
+.hide-users {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  max-height: 140px;
+  overflow: auto;
+  margin-bottom: 8px;
+}
+.hide-user {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--muted);
+}
