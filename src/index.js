@@ -82,6 +82,30 @@ async function readJsonBody(c) {
 // 全局解析 token，失败不中断（契约 §12；W2 的公开读接口依赖这个语义）
 app.use('/api/*', attachUser)
 
+// ---------------------------------------------------------------------------
+// 安全响应头（W8 安全收口）
+// ---------------------------------------------------------------------------
+// 此前全站没有任何安全头 —— 默认值下页面可被任意站点 iframe 嵌套，
+// MIME 也可能被浏览器猜成可执行类型。这几项成本极低、没有兼容性风险：
+//
+//   X-Content-Type-Options 禁止 MIME 嗅探（防止 .txt 被当脚本执行）
+//   X-Frame-Options        禁止被 iframe 嵌套（防点击劫持）
+//   Referrer-Policy        跨站时不带上完整路径（token 不在 URL 里，但纵深防御）
+//   Content-Security-Policy
+//     注意：不能用 'unsafe-inline' 的严格版本 —— 页面里的脚本都是外部
+//     <script type="module" src>，理论可行；但 wrangler 本地开发与
+//     Cloudflare 注入的运行时脚本可能在严格 CSP 下报错，且一旦 CSP 写错
+//     就是整站白屏。因此这里只限制最危险的几项（frame-ancestors /
+//     base-uri / object-src），**不限制 script-src**，留待后续专项收紧。
+app.use('*', async (c, next) => {
+  await next()
+  const h = c.res.headers
+  h.set('X-Content-Type-Options', 'nosniff')
+  h.set('X-Frame-Options', 'DENY')
+  h.set('Referrer-Policy', 'strict-origin-when-cross-origin')
+  h.set('Content-Security-Policy', "frame-ancestors 'none'; base-uri 'self'; object-src 'none'")
+})
+
 app.get('/api/health', async (c) => {
   const out = { ok: true, ts: new Date().toISOString(), db: 'unknown' }
   try {
@@ -140,7 +164,7 @@ app.post('/api/login', async (c) => {
 
   const email = body.email.trim().toLowerCase()
   const row = await c.env.DB.prepare(
-    'SELECT id, email, role, password_hash FROM users WHERE email = ?',
+    'SELECT id, email, role, password_hash, token_version FROM users WHERE email = ?',
   )
     .bind(email)
     .first()
@@ -154,7 +178,12 @@ app.post('/api/login', async (c) => {
     return unauthorizedResponse(c, 'Invalid email or password')
   }
 
-  const token = await signJwt({ sub: row.id, email: row.email, role: row.role }, c.env)
+  // 把库里的 token_version 签进 token（W8）：以后该用户被改角色，
+  // 库里的值 +1，这枚 token 立即失效。
+  const token = await signJwt(
+    { sub: row.id, email: row.email, role: row.role, tv: row.token_version ?? 0 },
+    c.env,
+  )
   return c.json({ token, user: { id: row.id, email: row.email, role: row.role } })
 })
 

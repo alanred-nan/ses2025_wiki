@@ -22,6 +22,7 @@
 import { Hono } from 'hono'
 import { hasRoleAtLeast, loadCurrentUser, requireAuth } from './auth.js'
 import { CONTENT_TYPES, getVisibilityFilter, guardOwnership, ownershipError } from './rbac.js'
+import { snapshotBeforeWrite } from './revisions.js'
 
 export const wikiRoutes = new Hono()
 
@@ -238,6 +239,11 @@ function makeWikiRouter(spec) {
       visibility = parsed.visibility
     }
 
+    // 快照（W8）：在 UPDATE 之前存一份**旧内容**，补上「后写覆盖丢内容」。
+    // 注意要回查完整行：guard.row 只含 id / author_id / visibility，没有 content。
+    // 快照失败不会阻断保存（内部吞掉异常）。
+    await snapshotBeforeWrite(c.env, type, id, user.id)
+
     // updated_at 手工写入（W1 决策：不用触发器）
     await c.env.DB.prepare(
       `UPDATE ${table}
@@ -274,6 +280,10 @@ function makeWikiRouter(spec) {
     // 可见性 + 归属一次校完：不可见→404、他人内容→403、admin→放行
     const guard = await guardOwnership(c, type, id)
     if (!guard.ok) return ownershipError(c, guard)
+
+    // 快照（W8）：Wiki 栏目是硬删除，删后无法恢复。存一份再删，
+    // 让误删可救（与 news 删除同一口径）。
+    await snapshotBeforeWrite(c.env, type, id, user.id)
 
     await c.env.DB.prepare(`DELETE FROM ${table} WHERE id = ?`).bind(id).run()
 

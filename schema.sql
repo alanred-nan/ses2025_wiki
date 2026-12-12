@@ -39,6 +39,9 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash TEXT NOT NULL,                 -- 格式 pbkdf2$<iter>$<salt_b64>$<hash_b64>
   role          TEXT NOT NULL DEFAULT 'read-only'
                 CHECK (role IN ('admin','co-creator','read-only')),
+  -- token_version（W8）：role 变更时 +1，旧 token 里的 tv 对不上就作废。
+  -- 解决 auth.js 的已知局限「降权后旧 token 仍带旧角色」。
+  token_version INTEGER NOT NULL DEFAULT 0,
   created_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -155,19 +158,31 @@ CREATE INDEX IF NOT EXISTS idx_feedbacks_resolved ON feedbacks(is_resolved, crea
 CREATE INDEX IF NOT EXISTS idx_feedbacks_created  ON feedbacks(created_at DESC, id DESC);
 
 -- ============================================================================
+-- revisions —— 保存快照（W8）
+--   **只存不展示**：没有读接口，需要时用 SQL 直查（省掉一整套 UI）。
+--   写入时机：每次 PUT 成功前，把**旧内容**存为一条快照。
+--     删前存、删后存都行，但要选一种理由充分的：
+--     存旧内容能回答「这篇被改成了什么样」；存新内容则最新版永远与主表重复。
+--   不存可见性：可见性不是内容，历史可读范围应由当前值决定，
+--     否则回看旧快照就能绕过后来的收窄。
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS revisions (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  type        TEXT NOT NULL CHECK (type IN ('news','biographies','events')),
+  content_id  INTEGER NOT NULL,
+  title       TEXT,                              -- news 无标题，为 NULL
+  content     TEXT NOT NULL,
+  author_id   INTEGER NOT NULL REFERENCES users(id),  -- 是**执行编辑的人**，非原作者
+  created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- 查某篇的全部历史：WHERE type = ? AND content_id = ? ORDER BY created_at DESC, id DESC
+CREATE INDEX IF NOT EXISTS idx_revisions_target ON revisions(type, content_id, created_at DESC, id DESC);
+
+-- ============================================================================
 -- 以下表 W1 不建（detailed-W1.md §4.3.5），占位备忘，等到对应周再放开。
 -- ----------------------------------------------------------------------------
--- revisions（W8）：每次保存插一条快照，只存不展示
---   CREATE TABLE IF NOT EXISTS revisions (
---     id          INTEGER PRIMARY KEY AUTOINCREMENT,
---     type        TEXT NOT NULL CHECK (type IN ('news','biographies','events')),
---     content_id  INTEGER NOT NULL,
---     title       TEXT,
---     content     TEXT NOT NULL,
---     author_id   INTEGER NOT NULL REFERENCES users(id),
---     created_at  TEXT NOT NULL DEFAULT (datetime('now'))
---   );
---
+-- revisions（W8）：已于上方放开（不再是占位）。
 -- feedbacks（W7）：已于 §4.6 实现，建表语句已在上方放开（不再是占位）。
 -- ============================================================================
 

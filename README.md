@@ -32,20 +32,27 @@ npm run db:create     # 输出 database_id，回填到 wrangler.toml
 ## 3. 目录结构
 
 ```
-docs/api-contract.md   接口唯一事实来源（含 §8–§13 验收记录）
-src/index.js           Hono 入口（/api/health、signup、login、me、news、biographies、events、posts、admin）
-src/auth.js            PBKDF2 密码哈希 + HS256 JWT + attachUser/requireAuth/requireAdmin
-src/rbac.js            可见性过滤 + 归属校验收（getVisibilityFilter / guardOwnership）
-src/news.js            新闻事件：GET（可见性过滤）/ POST（co-creator+）
-src/wiki.js            纪传 / 编年：列表、详情、新建、PUT（含详情接口的可见性过滤）
+docs/api-contract.md   接口唯一事实来源（含 §8–§16 验收记录）
+docs/progress-status.md 进度与设计取舍
+docs/operations.md     运维手册（部署/备份/回滚/排障）
+docs/user-guide.md     使用说明（给同学看）
+docs/retrospective.md  项目复盘 + V2 候选
+src/index.js           Hono 入口 + 安全响应头 + 全局错误处理
+src/auth.js            PBKDF2 密码哈希 + HS256 JWT（含 token_version）+ 鉴权中间件
+src/rbac.js            可见性过滤 + 归属校验（getVisibilityFilter / guardOwnership）
+src/news.js            新闻事件：GET（可见性过滤）/ POST / DELETE（均存快照）
+src/wiki.js            纪传 / 编年：列表、详情、新建、PUT、DELETE（均存快照）
 src/posts.js           讨论区：帖子 + 回复 + 每日限额 + admin 部分隐藏
 src/admin.js           /api/admin/* 整段 requireAdmin：用户列表 + 角色变更
-schema.sql             6 张表一次建对（可重复执行，不清数据）
+src/feedback.js        反馈：提交（co-creator+）、列表/标记（仅 admin）
+src/content.js         内容可见性调整（仅 admin，表名只经白名单）
+src/revisions.js       保存快照（默认静默失败，不阻断主流程）
+schema.sql             9 张表一次建对（可重复执行，不清数据）
+migrations/            增量迁移（W6 定向隐藏、W8 token_version + revisions）
 scripts/seed-admin.mjs 种子 admin（复用 src/auth.js 的 hashPassword）
-scripts/verify-w3-news.sh   W3 验收（28 条真表越权）
-scripts/verify-w4-wiki.sh   W4 越权验收（35 条）
-scripts/verify-xss.mjs      W4 XSS 用例集（42 条）
-public/                静态资源（ASSETS 绑定）：首页 / 新闻 / 纪传 / 编年 / 登录 / 注册 / 讨论 / 反馈
+scripts/verify-*.sh    各周验收脚本（共 274 条用例）
+scripts/verify-all.sh  一键全量回归
+public/                静态资源：首页 / 新闻 / 纪传 / 编年 / 讨论 / 反馈 / 管理 / 登录 / 注册
 public/js/markdown.js  Markdown 渲染管线（marked → DOMPurify），全站唯一 HTML 注入点
 public/vendor/         marked / DOMPurify 浏览器构建（升级依赖时需手动同步）
 ```
@@ -55,7 +62,7 @@ public/vendor/         marked / DOMPurify 浏览器构建（升级依赖时需�
 ```bash
 npm i
 cp .dev.vars.example .dev.vars     # Windows: copy .dev.vars.example .dev.vars
-npm run db:init                    # 建 6 张表（--local）
+npm run db:init                    # 建 9 张表（--local）
 node scripts/seed-admin.mjs --run --local   # 种子 admin
 npm run dev                        # http://127.0.0.1:8787
 curl http://127.0.0.1:8787/api/health       # {"ok":true,...,"db":"ok"}
@@ -66,8 +73,9 @@ curl http://127.0.0.1:8787/api/health       # {"ok":true,...,"db":"ok"}
 验收脚本可一键重跑（需 dev 已在 8791 端口跑着）：
 
 ```bash
-bash scripts/verify-w3-news.sh   # W3：news_events 越权（28 条）
+bash scripts/verify-w3-news.sh   # W3：news_events 越权（29 条）
 bash scripts/verify-w4-wiki.sh   # W4：biographies / events 越权（35 条）
+npm run verify:all               # 全量回归（274 条）
 node scripts/verify-xss.mjs      # W4：XSS 用例集（42 条，不需要 dev）
 ```
 

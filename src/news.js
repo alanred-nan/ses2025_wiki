@@ -16,6 +16,7 @@
 import { Hono } from 'hono'
 import { hasRoleAtLeast, loadCurrentUser, requireAuth } from './auth.js'
 import { getVisibilityFilter, guardOwnership, ownershipError } from './rbac.js'
+import { saveRevision, snapshotBeforeWrite } from './revisions.js'
 
 export const newsRoutes = new Hono()
 
@@ -228,6 +229,10 @@ newsRoutes.delete('/news/:id', requireAuth, async (c) => {
   // 与 Wiki 同一套：不可见→404、他人内容→403、admin→放行
   const guard = await guardOwnership(c, 'news', id)
   if (!guard.ok) return ownershipError(c, guard)
+
+  // 快照（W8）：新闻没有 PUT，但**删除是硬删除**，删了就真没了。
+  // 存一份快照让「误删」可救 —— 这是快照机制真正能救命的场景。
+  await snapshotBeforeWrite(c.env, 'news', id, user.id)
 
   await c.env.DB.prepare('DELETE FROM news_events WHERE id = ?').bind(id).run()
 

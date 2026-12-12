@@ -208,6 +208,9 @@ export async function signJwt(payload, env) {
     sub: payload.sub,
     email: payload.email,
     role: payload.role,
+    // tv = 签发时用户的 token_version（W8）。role 或密码变更时库里的值会 +1，
+    // 旧 token 的 tv 对不上即作废（见 loadCurrentUser）。
+    tv: Number.isInteger(payload.tv) ? payload.tv : 0,
     iat: now,
     exp: now + getTokenTtlSeconds(env),
   }
@@ -275,8 +278,12 @@ export async function attachUser(c, next) {
 /**
  * 从 D1 回查当前用户。**所有权限判断的唯一可信来源**（契约 §4.1.1）。
  *
- * 为什么不直接用 JWT 载荷的 role：role 只是签发时的快照，admin 降权后旧 token
- * 仍带旧角色直到过期。契约 §4.1 已定：不作废旧 token，因此一律以库为准。
+ * token_version 校验（W8）：token 里的 tv 必须与库一致。
+ *   - role 变更时库里的 token_version 会 +1 → 所有旧 token 立即失效，
+ *     不必再等 24 小时过期。这补上了 W1 遗留的最大鉴权窗口。
+ *   - 老 token（W8 之前签发的）没有 tv 字段 → 按 0 处理。
+ *     库里初始值就是 0，所以**升级不会踢掉所有在线用户**；一旦某人被
+ *     改过角色，他的旧 token 就失效了。
  *
  * 同时把数据库里可能存在的脏角色值经 normalizeRole 收窄，
  * 让下游拿到的 role 一定是三枚举之一。
@@ -287,11 +294,17 @@ export async function loadCurrentUser(c) {
   const payload = c.get('user')
   if (!payload) return null
   const row = await c.env.DB.prepare(
-    'SELECT id, email, role, created_at FROM users WHERE id = ?',
+    'SELECT id, email, role, token_version, created_at FROM users WHERE id = ?',
   )
     .bind(payload.sub)
     .first()
   if (!row) return null
+
+  // tv 不一致 → token 已被作废（角色被改过）。按「用户不存在」处理，
+  // 统一返回 401，让前端清 token 引导重新登录。
+  const tokenTv = Number.isInteger(payload.tv) ? payload.tv : 0
+  if (Number(row.token_version ?? 0) !== tokenTv) return null
+
   return { ...row, role: normalizeRole(row.role) }
 }
 

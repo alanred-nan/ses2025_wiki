@@ -139,10 +139,15 @@ A2_TOK=$(tok "$A2" password123)
 BEFORE=$(body GET '/api/news?limit=100' "$A2_TOK" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log([...new Set(JSON.parse(s).news.map(n=>n.visibility))].sort().join(',')))")
 check "该 admin 此时能看到 admin_only" "admin_only,internal,public" "$BEFORE"
 curl -s -o /dev/null -X PATCH "$BASE/api/admin/users/$A2_ID/role" -H "authorization: Bearer $ADMIN_TOK" -H 'content-type: application/json' -d '{"role":"co-creator"}'
+# W8 起 token_version 生效：降权后**旧 token 直接作废**（401），不再走 403。
+# 因此这条先记录旧 token 的失效，再用重新登录后的 token 验证「可见性按库中角色收窄」。
+C_OLD=$(req GET /api/admin/users "$A2_TOK")
+check "降权后旧 token 已被作废 → 401（W8 token_version）" 401 "$C_OLD"
+A2_TOK=$(tok "$A2" password123)   # 重新登录，拿与新角色一致的 token
 AFTER=$(body GET '/api/news?limit=100' "$A2_TOK" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log([...new Set(JSON.parse(s).news.map(n=>n.visibility))].sort().join(',')))")
-check "降权后同一旧 token 立刻看不到 admin_only" "internal,public" "$AFTER"
+check "降权后（新 token）看不到 admin_only，可见性以库为准" "internal,public" "$AFTER"
 C=$(req GET /api/admin/users "$A2_TOK")
-check "降权后旧 token 访问 /api/admin/* → 403" 403 "$C"
+check "降权后（新 token）访问 /api/admin/* → 403" 403 "$C"
 
 echo
 echo "== 结果 =="

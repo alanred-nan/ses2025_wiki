@@ -103,8 +103,13 @@ adminRoutes.patch('/users/:id/role', async (c) => {
   //   - role 已经是非 admin：随便改（含把 read-only 提升为 admin）
   //   - 要改成 admin：放行
   //   - 当前是 admin 且要降级：仅当库里 admin 数量 > 1 才放行
+  //
+  // token_version + 1（W8）：让该用户手上所有旧 token 立即失效。
+  // 只在**角色真正变化**时递增（role <> ?1），否则同一角色重复提交
+  // 会把用户无谓地踢下线。
   const result = await c.env.DB.prepare(
-    `UPDATE users SET role = ?1
+    `UPDATE users SET role = ?1,
+            token_version = token_version + CASE WHEN role <> ?1 THEN 1 ELSE 0 END
       WHERE id = ?2
         AND (role <> 'admin' OR ?1 = 'admin'
              OR (SELECT count(*) FROM users WHERE role = 'admin') > 1)`,

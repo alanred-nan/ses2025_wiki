@@ -172,7 +172,22 @@ public | internal | admin_only
 | `iat` / `exp` | 秒级时间戳；有效期 **24h**（`exp - iat = 86400`） |
 | 存储 | 前端存 `localStorage.token` |
 
-已知局限（记录在案，不在 W1 修）：`role` 是快照，降权后旧 token 仍带旧角色；无 refresh token、无登出黑名单、无 `token_version` → **W8 收口**。因此**后续所有需要权限的接口都必须回查 D1 的角色**，JWT 里的 `role` 只用于日志与前端 UI 隐藏。
+**已知局限 → W8 已收口**：`token_version`（见下）。W1 的原始局限是「`role` 是快照，降权后旧 token 仍带旧角色；无 refresh token、无登出黑名单」；W8 加入 `token_version` 后，**角色变更时旧 token 立即作废（下一次请求即 401）**。但仍需注意：为兼容升级前的存量 token，「所有需要权限的接口回查 D1 角色」这条规则**保留不变**，JWT 里的 `role` 仍只用于日志与前端 UI 隐藏。
+
+### 3.6 `token_version`（W8）
+
+| 项 | 约定 |
+|---|---|
+| 存储 | `users.token_version INTEGER NOT NULL DEFAULT 0` |
+| 载荷 | JWT 带 `tv` 字段；签发时取库中当前值。旧 token 无 `tv` → 按 `0` 处理 |
+| 递增时机 | **仅当角色真正变化**（`role <> 新值`）时 +1；重复提交相同角色不递增 |
+| 校验 | `loadCurrentUser` 比对 `tv` 与库值，不一致 → 返回 `null` → 调用方一律 `401` |
+| 效果 | 降权/提权都使旧 token 失效，鉴权窗口从「24h」缩到「下一次请求」 |
+| 为何不改密码也失效 | 改密码走同一机制时可在改密码处一并 +1（当前无改密码端点） |
+| **行为变更** | W8 前：降权后旧 token 仍可用，仅**权限**按库中角色收窄（写操作 `403`、可见性收窄）。W8 后：旧 token 直接 `401`，需重新登录 |
+
+> 为何选 401 而非继续用 403：token 已被作废就不该继续被当作「已登录但无权」，否则前端会停在登录态、反复收到 403 却不知道需要重新登录。401 会触发 `api.js` 的 `clearToken()`，语义一致。
+> **升级影响**：存量用户 `token_version = 0`，旧 token 无 `tv` 也按 0 算 → **升级不会踢掉所有在线用户**，只有被改过角色的人才会失效。
 
 ---
 
@@ -649,7 +664,11 @@ export function getUser()          // 仅解析 JWT payload → { id, email, rol
 
 > 保护写在 SQL 的 WHERE 里而非「先 count 再 update」，所以并发下不会双双成功。
 
-### 10.3 降权后旧 token 立即失效（以 D1 为准）
+### 10.3 降权后权限立即收窄（以 D1 为准）
+
+> **W8 注**：本节记录的是 `token_version` 上线前的行为（旧 token 仍可用，
+> 权限按库中角色收窄）。W8 后同一场景会先返回 `401`（token 已作废），
+> 见 §3.6 与 §11.6。本节保留作为历史记录，其结论「一律以 D1 为准」仍然成立。
 
 | # | 用例 | 期望 | 实测 |
 |---|---|---|---|
@@ -741,15 +760,21 @@ export function getUser()          // 仅解析 JWT payload → { id, email, rol
 | `offset` 超过 `total` | 空列表 | ✅ |
 | `time = 2025-05-01T08:00:00+08:00` | 归一化为 `2025-05-01T00:00:00.000Z` | ✅ |
 
-### 11.6 降权后旧 token 立即失去可见性（以 D1 为准）
+### 11.6 降权后旧 token 失效 + 可见性以 D1 为准
+
+> **W8 行为变更**：`token_version` 上线后，降权使旧 token 直接作废（`401`），
+> 不再走「旧 token 仍可用、仅权限收窄」的老路径。为继续验证
+> 「可见性依据是库中角色而非 JWT 快照」，本条改用**重新登录后的 token**。
 
 | 用例 | 期望 | 结果 |
 |---|---|---|
 | 某用户被设为 `admin` 后可看到 `admin_only` | 可见 | ✅ |
-| 随后被降为 `co-creator`，**用未变的旧 token** 再读 `/api/news` | 立刻看不到 `admin_only` | ✅ |
-| 同一旧 token 访问 `/api/admin/*` | `403` | ✅ |
+| 随后被降为 `co-creator`，用**未变的旧 token** 请求 | `401`（已作废） | ✅ |
+| 重新登录后读 `/api/news` | 立刻看不到 `admin_only` | ✅ |
+| 新 token 访问 `/api/admin/*` | `403` | ✅ |
 
-> 这是 `getVisibilityFilter` 必须基于 **D1 回查身份**（`loadCurrentUser`）而非 JWT 载荷的直接证据：JWT 里的 `role` 仍是 `admin`，但过滤已按新角色执行。
+> 这是 `getVisibilityFilter` 必须基于 **D1 回查身份**（`loadCurrentUser`）而非 JWT 载荷的直接证据：重新登录拿到的 token 里 `role` 已是新值，但即使将来token 里的 role 再次滞后，过滤仍会按库执行。
+> 旧路径的 403 保护依然存在（W2 已验），只是 W8 后大多数情况下会先被 401 拦住。
 
 ### 11.7 前端（T7 空壳）
 

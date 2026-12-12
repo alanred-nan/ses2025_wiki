@@ -21,7 +21,11 @@
     "db:migrate:remote": "wrangler d1 migrations apply class-history --remote",
     "verify:w6:delete": "bash scripts/verify-w6-delete.sh",
     "verify:w7": "bash scripts/verify-w7-feedback.sh",
-    "verify:w7:visibility": "bash scripts/verify-w7-visibility.sh"
+    "verify:w7:visibility": "bash scripts/verify-w7-visibility.sh",
+    "verify:w8": "bash scripts/verify-w8-snapshot-token.sh",
+    "verify:all": "bash scripts/verify-all.sh",
+    "db:export": "wrangler d1 export class-history --remote --output=backup.sql",
+    "db:export:local": "wrangler d1 export class-history --local --output=backup-local.sql"
   },
   "dependencies": {
     "dompurify": "3.5.1",
