@@ -5,6 +5,12 @@ main = "src/index.js"
 compatibility_date = "2025-01-01"
 workers_dev = true
 
+# 自定义域（W5）：custom_domain = true 时 Cloudflare 自动建 DNS 记录并签发 SSL。
+# 注意：routes 必须写在顶层（第一个区段之前），写进 [assets] 里会被静默忽略。
+routes = [
+  { pattern = "history.alanredclx.top", custom_domain = true }
+]
+
 # 前端与 API 同域（Structure.md §3）：静态资源走 Assets 绑定，免 CORS。
 [assets]
 directory = "./public"
@@ -16,7 +22,9 @@ binding = "ASSETS"
 binding = "DB"
 database_name = "class-history"
 database_id = "c6355436-ea9e-4ffa-a028-2c97abad7b1b"
-# migrations_dir = "migrations"   # W1 用 schema.sql 直跑，暂不启用 d1 migrations
+# 增量迁移（W6 起启用）：wrangler d1 migrations apply
+# 全新库仍可用 schema.sql 一次建表；已有库只跑 migrations/ 下的增量。
+migrations_dir = "migrations"
 
 [observability]
 enabled = true

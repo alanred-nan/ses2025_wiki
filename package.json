@@ -15,7 +15,11 @@
     "db:list": "wrangler d1 list",
     "verify:w3": "bash scripts/verify-w3-news.sh",
     "verify:w4": "bash scripts/verify-w4-wiki.sh",
-    "verify:xss": "node scripts/verify-xss.mjs"
+    "verify:xss": "node scripts/verify-xss.mjs",
+    "verify:w6": "bash scripts/verify-w6-targeted-hide.sh",
+    "db:migrate": "wrangler d1 migrations apply class-history --local",
+    "db:migrate:remote": "wrangler d1 migrations apply class-history --remote",
+    "verify:w6:delete": "bash scripts/verify-w6-delete.sh"
   },
   "dependencies": {
     "dompurify": "3.5.1",

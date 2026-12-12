@@ -32,9 +32,15 @@ export function el(tag, attrs = {}, children = []) {
     if (value === null || value === undefined || value === false) continue
     if (key === 'class') node.className = text(value)
     else if (key === 'text') node.textContent = text(value)
-    else node.setAttribute(key, text(value))
+    // 事件处理器必须以函数形式 addEventListener
+    // （直接 setAttribute('onclick', fn) 会把函数源码当字符串写进 HTML，点了没反应）
+    else if (key.startsWith('on') && typeof value === 'function') {
+      node.addEventListener(key.slice(2).toLowerCase(), value)
+    } else node.setAttribute(key, text(value))
   }
   for (const child of children) {
+    // 允许传 null/undefined/false 作为占位（条件渲染时少写一次 filter）
+    if (child === null || child === undefined || child === false) continue
     node.append(typeof child === 'string' ? document.createTextNode(child) : child)
   }
   return node
@@ -54,6 +60,8 @@ const NAV_ITEMS = [
   { href: '/login', label: '登录', hideWhenLoggedIn: true },
 ]
 
+let authWatcherBound = false
+
 /**
  * 渲染顶部导航。登录态以「有 token」为准；真伪由服务端判定。
  * 当前页高亮用橙色 3px 下划线（设计文档「导航栏」）。
@@ -61,6 +69,12 @@ const NAV_ITEMS = [
 export function renderNav() {
   const host = document.getElementById('nav')
   if (!host) return
+
+  // 首次渲染时挂一次全局监听（跨标签登出 / bfcache 返回）
+  if (!authWatcherBound) {
+    authWatcherBound = true
+    watchAuthChanges()
+  }
 
   const user = getUser()
   const path = location.pathname === '/' ? '/' : location.pathname.replace(/\/$/, '')
@@ -89,14 +103,36 @@ export function renderNav() {
       type: 'button',
       text: '退出',
       onclick: () => {
+        // 1. 先清 token（同步、可靠，不依赖导航是否成功）
         clearToken()
-        location.href = '/'
+        // 2. 再做整页跳转：确保所有内存中的旧状态（导航栏、已渲染列表）一并丢弃。
+        //    用 replace 而非 assign，避免用户按「后退」回到已登录的页面快取。
+        location.replace('/')
       },
     })
     inner.append(who, out)
   }
 
   host.replaceChildren(inner)
+}
+
+/**
+ * 监听跨标签页的登录态变化。
+ *
+ * localStorage 的 storage 事件只会派给**其它**标签页，所以两处都要处理：
+ *   - 别的标签登出 → 本页重绘导航（变回未登录），避免“已登出却还显示邮箱”
+ *   - 用户按后退回到缓存页 → pageshow 时重绘，避免拿到旧登录态
+ *
+ * 只影响 UI 显隐；真正的鉴权始终在服务端（token 已清则请求自然 401）。
+ */
+export function watchAuthChanges() {
+  window.addEventListener('storage', (e) => {
+    if (e.key === null || e.key === 'token') renderNav()
+  })
+  // bfcache 恢复：页面可能从内存里回来，需重新对一下算
+  window.addEventListener('pageshow', (e) => {
+    if (e.persisted) renderNav()
+  })
 }
 
 // ---------------------------------------------------------------------------

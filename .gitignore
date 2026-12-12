@@ -7,3 +7,6 @@ node_modules/
 !.env.example
 .DS_Store
 seed-admin.sql
+
+# 本地 wrangler 临时目录（Windows miniflare 需要 TMPDIR 指到项目内）
+.tmp/
