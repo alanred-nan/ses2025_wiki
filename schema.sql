@@ -161,6 +161,30 @@ CREATE INDEX IF NOT EXISTS idx_feedbacks_resolved ON feedbacks(is_resolved, crea
 CREATE INDEX IF NOT EXISTS idx_feedbacks_created  ON feedbacks(created_at DESC, id DESC);
 
 -- ============================================================================
+-- post_hidden_users / reply_hidden_users —— 讨论区**按用户**定向隐藏（契约 §4.5.8）
+--   由迁移 0001 引入。**这里补上是因为**：先前它们只存在于 migrations/，
+--   导致全新库用 db:init 跑 schema.sql 时不会建这两张表，
+--   而老库又因为已经被 0001 建好了而看不出问题。
+--   （同类事故：feedbacks 曾只写在 schema.sql、没有迁移，导致线上缺表。）
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS post_hidden_users (
+  post_id    INTEGER NOT NULL REFERENCES posts(id),
+  user_id    INTEGER NOT NULL REFERENCES users(id),
+  hidden_at  TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (post_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS reply_hidden_users (
+  reply_id   INTEGER NOT NULL REFERENCES post_replies(id),
+  user_id    INTEGER NOT NULL REFERENCES users(id),
+  hidden_at  TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (reply_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_post_hidden_user  ON post_hidden_users(user_id);
+CREATE INDEX IF NOT EXISTS idx_reply_hidden_user ON reply_hidden_users(user_id);
+
+-- ============================================================================
 -- content_hidden_users —— 新闻/纪传/编年的**按用户**定向隐藏（契约 §4.8）
 --   与 visibility 档位是两个维度，**叠加生效**（任一命中即不可见）。
 --   为什么不用单一 content_id：三张表的 id 各自自增，同 id 在不同表里

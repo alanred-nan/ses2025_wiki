@@ -44,7 +44,11 @@ jget() { node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{co
 
 echo "== 准备账号 =="
 STAMP=$(date +%s%N)
-ADMIN_TOK=$(tok admin@example.com adminpass123)
+# 统一从环境变量取种子 admin，与其它脚本保持一致
+AEMAIL="${SEED_ADMIN_EMAIL:-admin@test.local}"
+APASS="${SEED_ADMIN_PASSWORD:-adminpass123}"
+AEMAIL=${AEMAIL:-admin@test.local}; APASS=${APASS:-adminpass123}
+ADMIN_TOK=$(tok "$AEMAIL" "$APASS")
 CC1="cc1-$STAMP@t.com"; CC2="cc2-$STAMP@t.com"; RO="ro-$STAMP@t.com"
 for e in "$CC1" "$CC2" "$RO"; do
   curl -s -o /dev/null -X POST "$BASE/api/signup" -H 'content-type: application/json' -d "{\"email\":\"$e\",\"password\":\"password123\"}"

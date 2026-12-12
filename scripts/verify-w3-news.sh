@@ -35,7 +35,11 @@ RO_EMAIL="ro-$STAMP@t.com"; CC_EMAIL="cc-$STAMP@t.com"
 curl -s -o /dev/null -X POST "$BASE/api/signup" -H 'content-type: application/json' -d "{\"email\":\"$RO_EMAIL\",\"password\":\"password123\"}"
 curl -s -o /dev/null -X POST "$BASE/api/signup" -H 'content-type: application/json' -d "{\"email\":\"$CC_EMAIL\",\"password\":\"password123\"}"
 
-ADMIN_TOK=$(tok admin@example.com adminpass123)
+# 统一从环境变量取种子 admin，与其它脚本保持一致
+AEMAIL="${SEED_ADMIN_EMAIL:-admin@test.local}"
+APASS="${SEED_ADMIN_PASSWORD:-adminpass123}"
+AEMAIL=${AEMAIL:-admin@test.local}; APASS=${APASS:-adminpass123}
+ADMIN_TOK=$(tok "$AEMAIL" "$APASS")
 RO_TOK=$(tok "$RO_EMAIL" password123)
 CC_TOK=$(tok "$CC_EMAIL" password123)
 

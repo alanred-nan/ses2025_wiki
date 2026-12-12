@@ -1415,3 +1415,78 @@ SQL 变量，超出 SQLite 上限，整个列表接口挂掉。
 1. **W7 反馈 27 条 500**：`feedback.js` 漏导入 `authorFieldsOf` —— 又是「改完没跑语法检查」。
 2. **W3 的「admin 看到全部」失效**：该断言用 `limit=100` 取第一页再比可见性集合，但库里新闻已有 164 条，`admin_only` 排在 100 条之后取不到。
    已改为**比对 `total`**（admin 不过滤 → total 更大）。这类断言在数据量增长后必然失效，写的时候就不该依赖「第一页包含所有样态」。
+
+---
+
+## 22. 事故记录：feedbacks 表在线上不存在（「管理员看全部反馈 500」）
+
+### 症状
+
+线上 `GET /api/feedback` 返回 `500 Internal Server Error`，本地完全正常。
+`wrangler d1 migrations apply` 却报 **`No migrations to apply!`**。
+
+### 根因
+
+`feedbacks` 表**只写在 `schema.sql` 里，没有任何迁移文件会创建它**。
+
+线上库是 W5 部署时用 `db:init:remote`（跑 `schema.sql`）建的，**那时 feedbacks 还不存在**（W7 才加）。之后：
+
+- `schema.sql` 线上再没跑过 → 表永远建不出来
+- `migrations/` 里没有对应文件 → `migrations apply` 无活可干
+- 本地一直正常 → 因为本地库被 `db:init` 反复重建过
+
+在 D1 Dashboard Console 执行的判定：
+
+```sql
+SELECT name FROM pragma_table_info('feedbacks');
+-- This query returned no data.   ← 表根本不存在
+```
+
+### 修复
+
+新增 `migrations/0005_feedbacks.sql`。老库跑迁移即可追平：
+
+```bash
+npm run db:migrate:remote
+```
+
+### 同批发现的两个孪生问题
+
+跑一致性检查时又抓到两处**方向相反**的同类缺陷：
+
+| 表 | 问题 | 后果 |
+|---|---|---|
+| `post_hidden_users` / `reply_hidden_users` | 只在 `migrations/0001`，**`schema.sql` 没有** | **全新库**用 `db:init` 建出来会缺这两张表，讨论区的定向隐藏直接崩 |
+
+已把这两张表补进 `schema.sql`。
+
+### 根治：一致性检查脚本
+
+`scripts/verify-schema-sync.sh`（`npm run verify:schema`，10 条断言）：
+
+- `schema.sql` 里的每张表（除 W1 基线表）**必须有对应迁移**
+- `migrations/` 里的每张表**也必须出现在 `schema.sql`**
+
+这两个方向都必须查 —— 漏一个方向，就会有一类环境建不出表。
+
+### 另一个必须记住的约束：`schema.sql` 与 `migrations` 不能同时跑
+
+- **新库**：只跑 `schema.sql`（`db:init`），它已含全部表与列
+- **老库**：只跑 `migrations/`（`db:migrate`）
+
+两者同时跑会失败：`schema.sql` 已含 `token_version` / `nickname` 列，再跑
+0002/0004 会报 `duplicate column name`；而 0004 又依赖 `users` 表存在，
+所以 migrations 也不能脱离 `schema.sql` 独立建库。
+
+| 场景 | 正确命令 |
+|---|---|
+| 全新部署 | `npm run db:init:remote` |
+| 已有库升级 | `npm run db:migrate:remote` |
+| 误把两者都跑了 | 见 `docs/operations.md` §4.3.2 |
+
+### 教训
+
+**「本地能跑」不等于「线上能跑」。** 这类缺表问题本地永远测不出来，
+因为它需要「一个从未重建过的老库」。W8 时我已因 `token_version` 吃过一次
+同样的亏（线上缺列导致登录 500），当时只补了迁移，没去检查**其它表是否也有同样问题**。
+这次一并补上了检查脚本，让这类问题在提交前就能被拦住。

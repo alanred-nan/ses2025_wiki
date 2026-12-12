@@ -62,6 +62,7 @@
 | **W8-补** | 内容定向隐藏（按用户） | 🔴 | 2.5h | ✅ **完成** | 此前新闻/纪传/编年只有**角色档位**（public/internal/admin_only），无法表达「除了张三其他人都能看」。新增 `content_hidden_users` 表 + 迁移 0003，沿用讨论区 §4.5.8 的定向静音语义。`PATCH /api/content/:type/:id/hidden` 整组覆盖；**列表与详情都叠加过滤**（只过滤列表 = 被隐藏者直读详情可绕过）。与 visibility 取「或」。管理页每条内容可展开勾选面板。**36 条接口用例 + 11 条界面用例全过** |
 | **补** | 新闻内联编辑 | 🔴 | 1.5h | ✅ **完成** | 新闻此前只能发和删、**不能改**（契约 §4.2 只有 GET/POST/DELETE），时间写错只能删了重发、id 与 `created_at` 全部丢失。新增 `PUT /api/news/:id`：走 `guardOwnership`、`co-creator+`、写旧内容快照、**不改 `author_id` 与 `created_at`**。POST/PUT 共用 `readNewsBody` 校验，避免两套口径。前端改为**内联编辑**（新闻无详情端点，跳页还得先造一个）。**23 条接口用例 + 17 条界面用例全过**（契约 §20） |
 | **补** | 昵称 + 邮箱隐私收窄 | 🔴 | 3h | ✅ **完成** | 全站作者展示改为 `author_nickname`，新增 `users.nickname` + 迁移 0004。**邮箱不再对他人公开**（此前所有列表都带 `author_email`，而讨论区匿名可读 = 公网可批量收集同学邮箱）。收窄逻辑集中在 `auth.authorFieldsOf`，只给 **admin 与本人** 返回 `author_email`。新增 `PATCH /api/me` 改昵称与「我的账号」页；导航栏也不再显示邮箱。**28 条接口用例 + 10 条界面用例全过**（契约 §21） |
+| **修** | feedbacks 表线上缺失 | 🔴 | 1h | ✅ **完成** | 线上「管理员看全部反馈 500」，且 `migrations apply` 报 `No migrations to apply!`。根因：`feedbacks` 只写在 `schema.sql`、**无迁移文件**，线上库是 W5 建的（当时还没这张表）。同批又查出 `post_hidden_users` / `reply_hidden_users` 只存在于迁移、**schema.sql 没有**（全新库会缺表）。已补迁移 0005 + 补齐 schema.sql，并新增 `verify-schema-sync.sh` 双向检查（10 条）。详见契约 §22 |
 | **补** | 编辑器预览样式修复 | ⚪ | 0.3h | ✅ **完成** | 预览容器只写了 `md-preview`，漏了 `md-body`，导致 Markdown 元素的排版样式（h1/p/blockquote/code/table）全部不生效 —— 看起来像「实时渲染有误」。新增 `verify-preview-style.mjs`（15 条）防回归 |
 
 **图例**：✅ 完成 · 🟡 部分完成 · ❌ 未开始

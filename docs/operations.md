@@ -313,6 +313,65 @@ curl -s -X POST https://<域名>/api/login -H 'content-type: application/json' \
 **预防**：任何碰 `schema.sql` / `migrations/` 的提交，部署后**第一件事就是验登录**。
 已写入 `docs/api-contract.md` §19。
 
+### 4.3.2 **报 `No migrations to apply!` 却确实缺表/缺列**（真实事故）
+
+这是最坑的一类：迁移工具说没活可干，但数据库结构确实不对。
+
+**症状**：
+- 某个接口 500，其他都正常
+- `wrangler d1 migrations apply --remote` 输出 `No migrations to apply!`
+
+**原因**：该表/列**只写在 `schema.sql` 里，没有对应迁移文件**。
+线上库是首次部署时跑的 `schema.sql`，而那个功能是后加的。
+
+**如何确认**（D1 Dashboard → Console）：
+
+```sql
+-- 表是否存在
+SELECT name FROM pragma_table_info('feedbacks');
+-- This query returned no data.  ← 就是表不存在
+
+-- 列出全部表
+SELECT name FROM sqlite_master WHERE type='table' ORDER BY name;
+```
+
+**如何修**：
+1. 给缺的表/列补一个 `migrations/00NN_xxx.sql`
+2. `npm run db:migrate:remote`
+3. 或临时救急：在 Dashboard Console 直接执行 `CREATE TABLE IF NOT EXISTS ...`
+
+**如何预防**：提交前跑 `npm run verify:schema`。
+它双向检查：`schema.sql` 里的表要有迁移，`migrations` 里的表也要在 `schema.sql` 里。
+
+### 4.3.3 误把 `schema.sql` 和 `migrations` 都跑了
+
+两者是**互斥**的两条路：
+
+| 场景 | 只能用 |
+|---|---|
+| 全新库 | `schema.sql`（已含全部表与列） |
+| 已有库升级 | `migrations/` |
+
+两个都跑会报：
+
+```
+duplicate column name: token_version
+```
+
+因为 `schema.sql` 里 `users` 已含 `token_version` 与 `nickname`，
+而 0002 / 0004 是给**旧库**补这两列的 `ALTER TABLE`。
+
+反过来，**只跑 migrations 也建不出库** —— 没有任何迁移创建 `users` 表，
+它们都是对 `schema.sql` 建的基线表做增量。
+
+如果真的弄脏了本地库，最干净的做法是删掉重建：
+
+```bash
+rm -rf .wrangler/state/v3/d1
+npm run db:init
+npm run db:seed-admin
+```
+
 ### 4.4 用户改完角色后说自己"权限没变"
 
 W8 起改角色会**作废旧 token**（`token_version` +1），对方会收到 `401`。
@@ -335,12 +394,14 @@ npx wrangler dev --port 8791 &
 npm run verify:all
 ```
 
-当前基线：**310 条用例全绿**（W3 29 / W4 35 / W6 定向隐藏 29 / W6 删除 27 /
-W7 反馈 45 / W7 可见性 43 / W8 快照+token 24 / 内容定向隐藏 36 / XSS 42）。
+当前基线：**386 条用例全绿**（schema 一致性 10 / W8 快照+token 24 / 内容定向隐藏 36 /
+新闻编辑 23 / 预览样式 15 / 昵称+邮箱隐私 28 / W7 反馈 45 / W7 可见性 43 /
+W3 29 / W4 35 / W6 定向隐藏 29 / W6 删除 27 / XSS 42）。
 
 单个套件：
 
 ```bash
+npm run verify:schema      # schema.sql 与 migrations 一致性（务必先跑这个）
 npm run verify:w8          # 快照 + token_version
 npm run verify:hidden      # 内容定向隐藏（按用户）
 npm run verify:w7          # 反馈
@@ -368,6 +429,7 @@ npm run verify:xss
 | 安全响应头 | 四项都在 | `curl -sI <域名>/api/health` |
 | 错误不回显堆栈 | 统一 `"Server error"` | `src/index.js` 的 `onError` |
 | 依赖来源 | 前端库自托管在 `public/vendor/`，无 CDN | `grep -rn 'https://' public/*.html` |
+| 新增表/列 | 必须同时有迁移文件 | `npm run verify:schema` |
 
 ---
 

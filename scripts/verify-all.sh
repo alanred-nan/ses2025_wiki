@@ -46,6 +46,7 @@ run_suite() { # run_suite <显示名> <命令...>
   [ "$f" -eq 0 ] || FAILED_SUITES="$FAILED_SUITES $name"
 }
 
+run_suite "schema 与 migrations 一致性" bash scripts/verify-schema-sync.sh
 run_suite "W8 快照 + token_version" bash scripts/verify-w8-snapshot-token.sh
 run_suite "内容定向隐藏"            bash scripts/verify-hidden-users.sh
 run_suite "新闻编辑"                 bash scripts/verify-news-edit.sh
