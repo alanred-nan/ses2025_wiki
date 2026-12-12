@@ -1560,3 +1560,51 @@ const limit = normalizeRole(user.role) === 'admin' ? Number.MAX_SAFE_INTEGER : P
 误判成「只成功 3 条」。实际上库里 8 条都在。
 
 **多个进程同时追加同一文件会互相覆盖**，并发测试必须每个请求写独立文件。
+
+### 23.6 回归：`null <= 0` 把 admin 的发布按钮禁掉了
+
+改完 admin 不限量后，页面出现**自相矛盾**的显示：
+
+```
+右上角：发帖不限（今日已发 3 条）
+按钮：  今日额度已用完（且被禁用）
+```
+
+原因在渲染层：
+
+```js
+// 旧代码
+const exhausted = quota !== null && quota.remaining <= 0
+```
+
+admin 的 `quota.remaining` 是 `null`，而 **JS 里 `null <= 0` 为 `true`**
+（隐式转成 0）—— 于是管理员被判定为"额度已用完"。
+
+已改为显式判断：
+
+```js
+const exhausted =
+  quota !== null && !quota.unlimited &&
+  typeof quota.remaining === 'number' && quota.remaining <= 0
+```
+
+**教训**：接口验收（POST 一直返回 201）**测不出渲染层的判断错误**。
+这类「数据对、显示错」的 bug 必须单独验渲染，
+已固化到 `scripts/verify-quota-ui.mjs`（7 条，`npm run verify:quota-ui`）。
+以后凡是新增「配额类」字段，都要检查前端怎么用它做布尔判断。
+
+### 23.7 说明：`read-only` 能发讨论是刻意的
+
+常被误认为 bug，这里记一次：
+
+| 内容 | 谁能写 |
+|---|---|
+| 新闻 / 纪传 / 编年 | 必须 `co-creator+` |
+| **讨论区帖子 / 回复** | **任意登录用户（含 `read-only`）** |
+
+理由：`read-only` 限制的是**正式内容**，讨论区是**交流**。新注册用户默认
+`read-only`，若连讨论都发不了，他既不能写内容也不能说话，
+完全无法参与 —— 很难等到有人给他升权。
+
+3 条/日限额就是配套措施：**放开讨论权限，用配额防刷屏**。
+两者是一起设计的，拆开看任何一条都会觉得奇怪。

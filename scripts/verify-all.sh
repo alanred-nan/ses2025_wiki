@@ -50,6 +50,7 @@ run_suite "schema 与 migrations 一致性" bash scripts/verify-schema-sync.sh
 run_suite "W8 快照 + token_version" bash scripts/verify-w8-snapshot-token.sh
 run_suite "内容定向隐藏"            bash scripts/verify-hidden-users.sh
 run_suite "admin 发帖不限"           bash scripts/verify-admin-quota.sh
+run_suite "讨论区发布区渲染"         node scripts/verify-quota-ui.mjs
 run_suite "新闻编辑"                 bash scripts/verify-news-edit.sh
 run_suite "预览样式"                 node scripts/verify-preview-style.mjs
 run_suite "昵称与邮箱隐私"           bash scripts/verify-nickname.sh

@@ -98,8 +98,15 @@ function renderComposer() {
   if (hint) hint.remove()
   for (const n of composer.querySelectorAll('.field, .actions')) n.hidden = false
 
-  // 额度用尽：禁用提交
-  const exhausted = quota !== null && quota.remaining <= 0
+  // 额度用尽：禁用提交。
+  //
+  // ⚠️ 必须显式判断 unlimited，不能只靠 remaining：
+  // admin 的 quota 是 { limit: null, remaining: null, unlimited: true }，
+  // 而 JS 里 `null <= 0` 为 **true** —— 会误判成"额度已用完"，
+  // 把管理员的发布按钮禁掉（真实踩过：顶部显示"发帖不限"、
+  // 按钮却是"今日额度已用完"）。
+  const exhausted =
+    quota !== null && !quota.unlimited && typeof quota.remaining === 'number' && quota.remaining <= 0
   const textarea = composer.querySelector('#post-content')
   const submit = composer.querySelector('#post-submit')
   if (textarea) textarea.disabled = exhausted

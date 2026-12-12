@@ -31,7 +31,8 @@
     "verify:news:edit": "bash scripts/verify-news-edit.sh",
     "verify:nickname": "bash scripts/verify-nickname.sh",
     "verify:schema": "bash scripts/verify-schema-sync.sh",
-    "verify:admin-quota": "bash scripts/verify-admin-quota.sh"
+    "verify:admin-quota": "bash scripts/verify-admin-quota.sh",
+    "verify:quota-ui": "node scripts/verify-quota-ui.mjs"
   },
   "dependencies": {
     "dompurify": "3.5.1",
