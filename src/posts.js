@@ -17,7 +17,13 @@
 // ============================================================================
 
 import { Hono } from 'hono'
-import { authorFieldsOf, loadCurrentUser, requireAdmin, requireAuth } from './auth.js'
+import {
+  authorFieldsOf,
+  loadCurrentUser,
+  normalizeRole,
+  requireAdmin,
+  requireAuth,
+} from './auth.js'
 
 // ---------------------------------------------------------------------------
 // 常量
@@ -71,7 +77,16 @@ async function readJsonBody(c) {
  * SQL：date('now','+8 hours') 是北京「今天」；再 datetime(那天, '-8 hours', '+1 day')
  * 得到北京次日 0 点对应的 UTC 时刻。
  */
-async function getQuota(env, userId) {
+/**
+ * 计算某人的今日发帖配额（契约 §4.5.2）。
+ *
+ * admin 返回 `unlimited: true` 且 limit/remaining/reset_at 全为 null ——
+ * 「不限」和「还剩 3 条」在语义上不同，用剩余次数为一个大数字来表达
+ * 会让前端显示成「今日还可发 9007199254740991 条」。
+ *
+ * `used` 对 admin 仍如实统计，便于观察管理员发了多少。
+ */
+async function getQuota(env, userId, role) {
   const row = await env.DB.prepare(
     `SELECT
        (SELECT count(*) FROM posts
@@ -83,10 +98,17 @@ async function getQuota(env, userId) {
     .first()
 
   const used = Number(row?.used ?? 0)
+
+  // admin 不受限额（契约 §4.5.1 规则 3.1）
+  if (normalizeRole(role) === 'admin') {
+    return { limit: null, used, remaining: null, unlimited: true, reset_at: null }
+  }
+
   return {
     limit: POST_DAILY_LIMIT,
     used,
     remaining: Math.max(0, POST_DAILY_LIMIT - used),
+    unlimited: false,
     // D1 返回 'YYYY-MM-DD HH:MM:SS'（UTC），转 ISO 8601 以符合契约 §1 时间格式
     reset_at: row?.reset_at ? `${row.reset_at.replace(' ', 'T')}Z` : null,
   }
@@ -303,7 +325,7 @@ postsRoutes.get('/posts', async (c) => {
       )
     }),
     total: Number(total?.n ?? 0),
-    quota: user ? await getQuota(c.env, user.id) : null,
+    quota: user ? await getQuota(c.env, user.id, user.role) : null,
   })
 })
 
@@ -317,6 +339,11 @@ postsRoutes.post('/posts', requireAuth, async (c) => {
   const parsed = readContent(body, POST_CONTENT_MAX)
   if (parsed.error) return validationError(c, parsed.error)
 
+  // admin 不受限额（契约 §4.5.1 规则 3.1）。
+  // 实现方式是**给一个极大的上限**，而不是为 admin 单写一条不带 WHERE 的
+  // INSERT —— 两套语句就是两份逻辑，早晚分叉（比如将来限额规则改了只改到一处）。
+  const limit = normalizeRole(user.role) === 'admin' ? Number.MAX_SAFE_INTEGER : POST_DAILY_LIMIT
+
   // 原子限额：插入与计数在同一条语句里，杜绝「先查后写」的并发竞态。
   // changes === 0 代表 WHERE 不成立 —— 即今日已满额。
   const result = await c.env.DB.prepare(
@@ -326,10 +353,10 @@ postsRoutes.post('/posts', requireAuth, async (c) => {
               WHERE user_id = ?1
                 AND date(created_at, ${CST_OFFSET}) = date('now', ${CST_OFFSET})) < ?3`,
   )
-    .bind(user.id, parsed.value, POST_DAILY_LIMIT)
+    .bind(user.id, parsed.value, limit)
     .run()
 
-  const quota = await getQuota(c.env, user.id)
+  const quota = await getQuota(c.env, user.id, user.role)
 
   if (!result?.meta?.changes) {
     // 429 是唯一带附加数据的错误：前端要拿 quota 显示「明天再来」

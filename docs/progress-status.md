@@ -24,7 +24,7 @@
 
 **W8 补遗：内容定向隐藏 —— 新闻/纪传/编年现在可以「对指定用户隐藏」，补上了与讨论区之间的能力差。**
 
-**后续补齐：新闻内联编辑（此前只能发和删）、编辑器预览样式修复、昵称与邮箱隐私收窄（全站展示昵称，邮箱不再对他人公开）。全量回归 376 条全绿。**
+**后续补齐：新闻内联编辑（此前只能发和删）、编辑器预览样式修复、昵称与邮箱隐私收窄（全站展示昵称，邮箱不再对他人公开）。全量回归 409 条全绿。**
 
 ### 1.1 变更记录（相对首次快照）
 
@@ -63,6 +63,7 @@
 | **补** | 新闻内联编辑 | 🔴 | 1.5h | ✅ **完成** | 新闻此前只能发和删、**不能改**（契约 §4.2 只有 GET/POST/DELETE），时间写错只能删了重发、id 与 `created_at` 全部丢失。新增 `PUT /api/news/:id`：走 `guardOwnership`、`co-creator+`、写旧内容快照、**不改 `author_id` 与 `created_at`**。POST/PUT 共用 `readNewsBody` 校验，避免两套口径。前端改为**内联编辑**（新闻无详情端点，跳页还得先造一个）。**23 条接口用例 + 17 条界面用例全过**（契约 §20） |
 | **补** | 昵称 + 邮箱隐私收窄 | 🔴 | 3h | ✅ **完成** | 全站作者展示改为 `author_nickname`，新增 `users.nickname` + 迁移 0004。**邮箱不再对他人公开**（此前所有列表都带 `author_email`，而讨论区匿名可读 = 公网可批量收集同学邮箱）。收窄逻辑集中在 `auth.authorFieldsOf`，只给 **admin 与本人** 返回 `author_email`。新增 `PATCH /api/me` 改昵称与「我的账号」页；导航栏也不再显示邮箱。**28 条接口用例 + 10 条界面用例全过**（契约 §21） |
 | **修** | feedbacks 表线上缺失 | 🔴 | 1h | ✅ **完成** | 线上「管理员看全部反馈 500」，且 `migrations apply` 报 `No migrations to apply!`。根因：`feedbacks` 只写在 `schema.sql`、**无迁移文件**，线上库是 W5 建的（当时还没这张表）。同批又查出 `post_hidden_users` / `reply_hidden_users` 只存在于迁移、**schema.sql 没有**（全新库会缺表）。已补迁移 0005 + 补齐 schema.sql，并新增 `verify-schema-sync.sh` 双向检查（10 条）。详见契约 §22 |
+| **补** | 讨论区 admin 发帖不限 | 🔴 | 1h | ✅ **完成** | 用户反馈「为什么 admin 也有发帖限制」—— 核实为契约设计疏漏：§4.5.1 规则 3 写「任意登录用户均可发」，限额一视同仁。但限额目的是防刷屏，admin 发的是公告/运营内容，被 3 条/日卡住不合理。改为 admin 不限（**SQL 一字不改**，只把上限传成 `MAX_SAFE_INTEGER`，原子性得以保留）；`quota` 对 admin 返回 `unlimited:true`。**co-creator / read-only 仍限 3 条**，回复始终不计入。**23 条用例全过**（契约 §23） |
 | **补** | 编辑器预览样式修复 | ⚪ | 0.3h | ✅ **完成** | 预览容器只写了 `md-preview`，漏了 `md-body`，导致 Markdown 元素的排版样式（h1/p/blockquote/code/table）全部不生效 —— 看起来像「实时渲染有误」。新增 `verify-preview-style.mjs`（15 条）防回归 |
 
 **图例**：✅ 完成 · 🟡 部分完成 · ❌ 未开始
@@ -225,6 +226,7 @@ ses2025_wiki/
 │   ├── verify-news-edit.sh    ✅ 新闻编辑验收（23 条）
 │   ├── verify-preview-style.mjs ✅ 编辑器预览样式回归（15 条）
 │   ├── verify-nickname.sh     ✅ 昵称与邮箱隐私验收（28 条）
+│   ├── verify-admin-quota.sh  ✅ admin 发帖不限验收（23 条）
 │   └── verify-xss.mjs         ✅ W4 XSS 用例集（42 条）
 └── src/
     ├── index.js               ✅ /api/health + signup + login + me + news + posts + admin 挂载

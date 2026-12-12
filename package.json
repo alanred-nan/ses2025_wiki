@@ -30,7 +30,8 @@
     "verify:preview": "node scripts/verify-preview-style.mjs",
     "verify:news:edit": "bash scripts/verify-news-edit.sh",
     "verify:nickname": "bash scripts/verify-nickname.sh",
-    "verify:schema": "bash scripts/verify-schema-sync.sh"
+    "verify:schema": "bash scripts/verify-schema-sync.sh",
+    "verify:admin-quota": "bash scripts/verify-admin-quota.sh"
   },
   "dependencies": {
     "dompurify": "3.5.1",

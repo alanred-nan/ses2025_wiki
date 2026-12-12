@@ -3,7 +3,7 @@
 //
 // 三条硬约定：
 //   1. 匿名可读：GET /api/posts 不要求 token，未登录也要能看到讨论
-//   2. 发帖限额 3 条/日（UTC+8 日切）：429 时把 quota.reset_at 告诉用户
+//   2. 发帖限额 3 条/日（UTC+8 日切），**admin 不限**：429 时把 quota.reset_at 告诉用户
 //   3. admin 的「隐藏」是可逆的**软隐藏**，不是删除；非 admin 看不到该条
 //
 // 安全：所有用户内容一律经 el() 走 textContent —— 本文件不出现 innerHTML。
@@ -58,6 +58,13 @@ function renderQuota() {
     quotaHost.textContent = ''
     return
   }
+
+  // admin 不受限额（契约 §4.5.1 规则 3.1）：显示「不限」，不显示剩余次数
+  if (quota.unlimited) {
+    quotaHost.textContent = `发帖不限（今日已发 ${quota.used} 条）`
+    return
+  }
+
   const { remaining, limit, reset_at } = quota
   quotaHost.textContent =
     remaining > 0

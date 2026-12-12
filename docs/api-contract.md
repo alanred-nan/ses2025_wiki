@@ -357,9 +357,10 @@ public | internal | admin_only
 
 | # | 规则 |
 |---|---|
-| 1 | **发帖限量**：每用户每日最多 **3 条**（上限常量 `POST_DAILY_LIMIT`）。**回复不计入限额** |
+| 1 | **发帖限量**：`read-only` / `co-creator` 每日最多 **3 条**（常量 `POST_DAILY_LIMIT`）。**`admin` 不限**（见下）。**回复不计入限额** |
 | 2 | **「日」的定义**：`Asia/Shanghai`（**UTC+8**）的 00:00 为分界。SQL 用 `date(created_at, '+8 hours')`，不用 `localtime`（依赖服务器时区，D1 下不可控） |
 | 3 | **谁能发**：任意登录用户（`read-only` / `co-creator` / `admin` 均可）。未登录 → `401` |
+| 3.1 | **`admin` 不受发帖限额**。限额的目的是防闲聊刷屏，针对普通同学；admin 发的是公告与运营内容，被 3 条/日卡住会连当天的问题都回不了。系统其它地方已给 admin 开了绿灯（删他人内容、改可见性、隐藏），这里保持一致 |
 | 4 | **谁能看**：**所有人**（包括未登录）。列表 `GET /api/posts` 不要求 token |
 | 5 | **部分隐藏**：`admin` 可对**单条帖子或单条回复**置 `is_hidden = 1`。隐藏后：普通用户看不到该条（列表里**整条不返回**，**不是打码**）；`admin` 仍可见并带 `is_hidden: true` |
 | 6 | 被隐藏的**帖子**下所有回复一并不可见（避免"主帖消失但回复飘着"）；被隐藏的**回复**不影响主帖与其它回复 |
@@ -403,6 +404,13 @@ public | internal | admin_only
 
 - `quota` 的 `used`/`remaining` 是**调用者本人**的今日用量；**未登录时 `quota` 为 `null`**。
 - `reset_at`＝当前 UTC+8 日期的次日 00:00 对应的 UTC 时刻（即北京时间次日 0 点）。
+- **`admin` 的 `quota` 带 `"unlimited": true`**，此时 `limit` / `remaining` 为 `null`、`reset_at` 为 `null` ——
+  前端据此显示「不限」而不是「今日还可发 N 条」。`used` 仍然如实统计（便于观察 admin 发了多少）。
+
+```json
+// admin 的 quota
+{ "limit": null, "used": 7, "remaining": null, "unlimited": true, "reset_at": null }
+```
 - 排序：`created_at DESC, id DESC`；`replies` 按 `created_at ASC, id ASC`（讨论按时间正序读）。
 - 分页参数同 §5。
 
@@ -414,12 +422,13 @@ public | internal | admin_only
 - 失败：
   - `400 VALIDATION_ERROR`（`content` 缺失 / 空白 / > 2000 字符）
   - `401 UNAUTHORIZED`
-  - **`429 TOO_MANY_REQUESTS`**：今日已达 3 条。响应体额外带 `quota`：
+  - **`429 TOO_MANY_REQUESTS`**：今日已达 3 条（**`admin` 永不返回此码**）。响应体额外带 `quota`：
     ```json
     { "error": { "code": "TOO_MANY_REQUESTS", "message": "Daily post limit reached" },
       "quota": { "limit": 3, "used": 3, "remaining": 0, "reset_at": "..." } }
     ```
-- **并发安全**：限额判断与插入必须是**一条原子语句**（`INSERT ... SELECT ... WHERE (SELECT count(*)...) < 3`），禁止"先 SELECT count 再 INSERT"（两个请求同时通过检查会变成 4 条）。`changes === 0` 即视为超限。
+- **并发安全**：限额判断与插入必须是**一条原子语句**（`INSERT ... SELECT ... WHERE (SELECT count(*)...) < <上限>`），禁止"先 SELECT count 再 INSERT"（两个请求同时通过检查会变成 4 条）。`changes === 0` 即视为超限。
+- **admin 豁免的实现方式**：给 `admin` 传一个极大的上限（`Number.MAX_SAFE_INTEGER`），**SQL 一字不改**。不要为 admin 单写一条不带 `WHERE` 的 INSERT —— 两套语句等于两份逻辑，早晚分叉。
 
 #### 4.5.5 `POST /api/posts/:id/replies` — 回复
 
@@ -1490,3 +1499,64 @@ npm run db:migrate:remote
 因为它需要「一个从未重建过的老库」。W8 时我已因 `token_version` 吃过一次
 同样的亏（线上缺列导致登录 500），当时只补了迁移，没去检查**其它表是否也有同样问题**。
 这次一并补上了检查脚本，让这类问题在提交前就能被拦住。
+
+---
+
+## 23. admin 发帖不限验收记录（契约 §4.5.1 规则 3.1）
+
+> 背景：用户反馈「为什么 admin 会有发讨论限制」。核实后确认这是**契约设计疏漏**——
+> 规则 3 写「任意登录用户均可发帖」，限额一视同仁，没有给 admin 开口子。
+> 但限额的目的是防闲聊刷屏，针对普通同学；admin 发的是公告与运营内容，
+> 被 3 条/日卡住会连当天的问题都回不了。
+>
+> 验收脚本：`scripts/verify-admin-quota.sh`（23 条）。
+
+### 23.1 admin 不限
+
+| 用例 | 期望 | 结果 |
+|---|---|---|
+| admin 连发 5 条（超过普通上限 3） | 全部 `201` | ✅ |
+| admin 的 `quota.unlimited` | `true` | ✅ |
+| admin 的 `quota.limit` / `remaining` / `reset_at` | 均为 `null` | ✅ |
+| admin 的 `quota.used` | **仍如实统计** | ✅ |
+| admin 8 个并发发帖 | 全部 `201` | ✅ |
+
+### 23.2 普通用户仍受限（防豁免改宽）
+
+| 用例 | 期望 | 结果 |
+|---|---|---|
+| 普通用户第 1–3 条 | `201` | ✅ |
+| 普通用户第 4 条 | `429` | ✅ |
+| 普通用户 `quota.unlimited` | `false` | ✅ |
+| 普通用户 `quota.limit` | `3` | ✅ |
+| 普通用户 `quota.reset_at` | 有值 | ✅ |
+
+### 23.3 回复始终不计入额度
+
+| 用例 | 期望 | 结果 |
+|---|---|---|
+| 普通用户额度用尽（`remaining=0`）后回复 | `201` | ✅ |
+| 回复后额度不变 | `remaining` 仍为 `0` | ✅ |
+| 回复后仍发不了帖 | `429` | ✅ |
+
+### 23.4 实现要点
+
+admin 豁免的写法是**给一个极大的上限**：
+
+```js
+const limit = normalizeRole(user.role) === 'admin' ? Number.MAX_SAFE_INTEGER : POST_DAILY_LIMIT
+```
+
+**SQL 一字不改**，原子性得以保留。没有为 admin 单写一条不带 `WHERE` 的 INSERT ——
+两套语句就是两份逻辑，将来改限额规则只改到一处就会分叉。
+
+`getQuota()` 对 admin 返回 `unlimited: true` 且 `limit/remaining` 为 `null`，
+而不是「剩余次数是一个很大的数字」—— 前端会因此显示成
+「今日还可发 9007199254740991 条」。「不限」和「还剩很多」在语义上不同。
+
+### 23.5 一个测试脚本的教训
+
+并发测试最初让 8 个 `curl` 同时 `>>` 追加到同一个文件，结果只记录到 3 行，
+误判成「只成功 3 条」。实际上库里 8 条都在。
+
+**多个进程同时追加同一文件会互相覆盖**，并发测试必须每个请求写独立文件。
