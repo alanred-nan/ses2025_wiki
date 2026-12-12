@@ -16,7 +16,7 @@
 // ============================================================================
 
 import { Hono } from 'hono'
-import { requireAdmin } from './auth.js'
+import { authorFieldsOf, requireAdmin } from './auth.js'
 import { CONTENT_TYPES, isContentType } from './rbac.js'
 
 export const contentRoutes = new Hono()
@@ -42,11 +42,11 @@ const RESPONSE_KEY = Object.freeze({
  * 分开写而不是取 *，避免将来加列时把内部字段（如 is_hidden）带出去。
  */
 const SELECT_COLUMNS = Object.freeze({
-  news: 'n.id, n.time, n.location, n.content, n.author_id, u.email AS author_email, n.visibility, n.created_at',
+  news: 'n.id, n.time, n.location, n.content, n.author_id, u.email AS author_email, u.nickname AS author_nickname, n.visibility, n.created_at',
   biographies:
-    'd.id, d.title, d.content, d.author_id, u.email AS author_email, d.visibility, d.created_at, d.updated_at',
+    'd.id, d.title, d.content, d.author_id, u.email AS author_email, u.nickname AS author_nickname, d.visibility, d.created_at, d.updated_at',
   events:
-    'd.id, d.title, d.content, d.author_id, u.email AS author_email, d.visibility, d.created_at, d.updated_at',
+    'd.id, d.title, d.content, d.author_id, u.email AS author_email, u.nickname AS author_nickname, d.visibility, d.created_at, d.updated_at',
 })
 
 // ---------------------------------------------------------------------------
@@ -62,6 +62,18 @@ async function readJsonBody(c) {
     return body && typeof body === 'object' && !Array.isArray(body) ? body : null
   } catch {
     return null
+  }
+}
+
+/**
+ * 行 → 对外形状：把 author_email 收窄为「仅 admin 与本人可见」（契约 §3.3.1）。
+ * content.js 的所有响应都是 admin 操作返回的，因此 viewer 恒为 admin。
+ */
+function withAuthorFields(row, viewer) {
+  const { author_email, author_nickname, ...rest } = row
+  return {
+    ...rest,
+    ...authorFieldsOf({ author_id: row.author_id, author_email, author_nickname }, viewer),
   }
 }
 
@@ -84,6 +96,7 @@ async function selectOne(env, type, id) {
 // ---------------------------------------------------------------------------
 
 contentRoutes.patch('/content/:type/:id/visibility', requireAdmin, async (c) => {
+  const viewer = c.get('currentUser')
   const type = c.req.param('type')
 
   // 非白名单类型按 404 处理（契约 §4.7.1 #1）：
@@ -119,7 +132,7 @@ contentRoutes.patch('/content/:type/:id/visibility', requireAdmin, async (c) => 
   // 回读一次，保证响应里的 visibility 与库中事实一致（不靠回显请求体）
   const updated = await selectOne(c.env, type, id)
 
-  return c.json({ [RESPONSE_KEY[type]]: updated })
+  return c.json({ [RESPONSE_KEY[type]]: withAuthorFields(updated, viewer) })
 })
 
 // ---------------------------------------------------------------------------
@@ -134,6 +147,7 @@ contentRoutes.patch('/content/:type/:id/visibility', requireAdmin, async (c) => 
  * 之间露出中间态（那段时间谁都能看到）。
  */
 contentRoutes.patch('/content/:type/:id/hidden', requireAdmin, async (c) => {
+  const viewer = c.get('currentUser')
   const type = c.req.param('type')
   if (!isContentType(type)) {
     return fail(c, 404, 'NOT_FOUND', 'Unknown content type')

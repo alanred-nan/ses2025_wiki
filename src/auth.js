@@ -70,6 +70,68 @@ export function hasRoleAtLeast(user, role) {
   return (ROLE_LEVEL[normalizeRole(user.role)] ?? 0) >= (ROLE_LEVEL[role] ?? Infinity)
 }
 
+// ---------------------------------------------------------------------------
+// 昵称与作者展示（契约 §3.3.1）
+// ---------------------------------------------------------------------------
+
+/** 昵称长度上限，与 DB 的 CHECK 一致。 */
+export const NICKNAME_MAX = 20
+
+/**
+ * 邮箱 → 默认展示名（取 @ 前缀）。
+ *
+ * 为什么推导而不存：老用户全部有这个“默认昵称”，且用户以后设了真昵称
+ * 就自然覆盖 —— 不需要一次性回填数据，也不会出现“改邮箱后昵称过时”。
+ *
+ * @param {string|undefined|null} email
+ * @returns {string}
+ */
+export function defaultNicknameFrom(email) {
+  const value = typeof email === 'string' ? email : ''
+  const at = value.indexOf('@')
+  return at > 0 ? value.slice(0, at) : value
+}
+
+/**
+ * 计算对外展示名：有昵称用昵称，否则回退为邮箱前缀。
+ *
+ * @param {{nickname?: string|null, email?: string|null}} row
+ * @returns {string}
+ */
+export function displayNameOf(row) {
+  const nickname = typeof row?.nickname === 'string' ? row.nickname.trim() : ''
+  return nickname.length > 0 ? nickname : defaultNicknameFrom(row?.email)
+}
+
+/**
+ * 构造作者展示字段 —— **全站所有列表/详情都用这个，不要手写**。
+ *
+ * 核心是邮箱的可见性（契约 §3.3.1）：
+ *   - 所有人：拿到 author_nickname
+ *   - 仅 admin 与**作者本人**：额外拿到 author_email
+ *
+ * 邮箱曾是所有列表的默认字段，而讨论区匿名可读 —— 等于对公网公开同学邮箱。
+ * 把判断集中在一个函数里，才不会出现“某个新端点忘了收窄”。
+ *
+ * @param {object} row 含 author_id / author_email / author_nickname 的行
+ * @param {{id?:number, role?:string}|null|undefined} viewer 当前观看者（D1 回查）
+ * @returns {{author_id:number, author_nickname:string, author_email?:string}}
+ */
+export function authorFieldsOf(row, viewer) {
+  const out = {
+    author_id: row.author_id,
+    author_nickname: displayNameOf({ nickname: row.author_nickname, email: row.author_email }),
+  }
+
+  const isAdmin = viewer ? normalizeRole(viewer.role) === 'admin' : false
+  const isSelf = viewer ? Number(viewer.id) === Number(row.author_id) : false
+  if (isAdmin || isSelf) {
+    out.author_email = row.author_email
+  }
+
+  return out
+}
+
 function bytesToBase64Url(bytes) {
   let binary = ''
   for (const b of bytes) binary += String.fromCharCode(b)
@@ -294,7 +356,7 @@ export async function loadCurrentUser(c) {
   const payload = c.get('user')
   if (!payload) return null
   const row = await c.env.DB.prepare(
-    'SELECT id, email, role, token_version, created_at FROM users WHERE id = ?',
+    'SELECT id, email, nickname, role, token_version, created_at FROM users WHERE id = ?',
   )
     .bind(payload.sub)
     .first()

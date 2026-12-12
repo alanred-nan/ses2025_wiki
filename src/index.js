@@ -15,7 +15,9 @@
 import { Hono } from 'hono'
 import {
   DEFAULT_ROLE,
+  NICKNAME_MAX,
   attachUser,
+  displayNameOf,
   hashPassword,
   requireAuth,
   signJwt,
@@ -42,7 +44,9 @@ const validationError = (c, message) => fail(c, 400, 'VALIDATION_ERROR', message
 /** users 行 → 对外形状。绝不把 password_hash 带出去。 */
 const toPublicUser = (row) => ({
   id: row.id,
-  email: row.email,
+  email: row.email, // 仅用于 /api/me 与登录响应 —— 那是“本人看自己”
+  nickname: row.nickname ?? null,
+  display_name: displayNameOf(row),
   role: row.role,
   created_at: row.created_at,
 })
@@ -192,13 +196,43 @@ app.get('/api/me', requireAuth, async (c) => {
   const payload = c.get('user')
   // 必须回查 D1，role 以库为准（契约 §3.3；JWT 里的 role 只是签发时快照）
   const row = await c.env.DB.prepare(
-    'SELECT id, email, role, created_at FROM users WHERE id = ?',
+    'SELECT id, email, nickname, role, created_at FROM users WHERE id = ?',
   )
     .bind(payload.sub)
     .first()
 
   // 用户被删 / id 不存在 → 401，不是 404（不把内部状态暴露成资源语义）
   if (!row) return unauthorizedResponse(c, 'User not found')
+
+  return c.json({ user: toPublicUser(row) })
+})
+
+// PATCH /api/me —— 修改自己的昵称（契约 §3.3）
+app.patch('/api/me', requireAuth, async (c) => {
+  const user = c.get('currentUser')
+
+  const body = await readJsonBody(c)
+  if (!body) return validationError(c, 'Request body must be a JSON object')
+
+  if (typeof body.nickname !== 'string') {
+    return validationError(c, 'nickname must be a string')
+  }
+  // 空串 = 清除昵称（回退为邮箱前缀）。trim 后再判长度，避免全是空格。
+  const nickname = body.nickname.trim()
+  if (nickname.length > NICKNAME_MAX) {
+    return validationError(c, `nickname must be at most ${NICKNAME_MAX} characters`)
+  }
+
+  // 清除时存 NULL，不是空串 —— 让“没设昵称”只有一种表示。
+  await c.env.DB.prepare('UPDATE users SET nickname = ? WHERE id = ?')
+    .bind(nickname.length > 0 ? nickname : null, user.id)
+    .run()
+
+  const row = await c.env.DB.prepare(
+    'SELECT id, email, nickname, role, created_at FROM users WHERE id = ?',
+  )
+    .bind(user.id)
+    .first()
 
   return c.json({ user: toPublicUser(row) })
 })

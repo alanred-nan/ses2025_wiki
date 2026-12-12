@@ -211,7 +211,7 @@ function renderItem(fb) {
 
   return el('article', { class: `item${isDone ? ' is-done' : ''}` }, [
     el('div', { class: 'item-head' }, [
-      el('span', { class: 'item-title', text: fb.author_email }),
+      el('span', { class: 'item-title', text: fb.author_nickname }),
       el('span', {
         class: `tag ${isDone ? 'tag-internal' : 'tag-public'}`,
         text: isDone ? '已处理' : '未处理',

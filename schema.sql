@@ -42,6 +42,9 @@ CREATE TABLE IF NOT EXISTS users (
   -- token_version（W8）：role 变更时 +1，旧 token 里的 tv 对不上就作废。
   -- 解决 auth.js 的已知局限「降权后旧 token 仍带旧角色」。
   token_version INTEGER NOT NULL DEFAULT 0,
+  -- nickname（契约 §3.3.1）：对外展示名。可空 —— 空则回退为邮箱 @ 前缀。
+  -- **不要求唯一**：班级场景重名很正常，强行唯一会把用户拦在注册之外。
+  nickname      TEXT CHECK (nickname IS NULL OR length(nickname) BETWEEN 1 AND 20),
   created_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
 

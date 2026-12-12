@@ -7,7 +7,7 @@
 //   - 成功后跳主页，导航刷新为已登录态
 // ============================================================================
 
-import { request, saveToken } from './api.js'
+import { request, saveNicknameCache, saveToken } from './api.js'
 import { renderNav, toast } from './ui.js'
 
 renderNav()
@@ -58,6 +58,9 @@ form.addEventListener('submit', async (event) => {
       body: { email, password },
     })
     saveToken(data.token)
+    // 昵称不进 JWT（会过时），登录响应里也没带；先清缓存，
+    // 由 account 页或下一次 /api/me 结果写入，避免残留上一个账号的昵称。
+    saveNicknameCache(null)
     toast('登录成功', 'ok')
     location.href = nextTarget()
   } catch (err) {

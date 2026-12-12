@@ -31,7 +31,7 @@ function newsItem(n) {
   }
   head.append(
     el('span', { class: `tag tag-${n.visibility}`, text: n.visibility }),
-    el('span', { class: 'muted', text: n.author_email }),
+    el('span', { class: 'muted', text: n.author_nickname }),
   )
   return el('article', { class: 'item' }, [head, el('div', { class: 'item-content', text: n.content })])
 }

@@ -16,6 +16,7 @@
 
 import { Hono } from 'hono'
 import {
+  authorFieldsOf,
   hasRoleAtLeast,
   loadCurrentUser,
   requireAdmin,
@@ -63,10 +64,10 @@ async function readJsonBody(c) {
  * feedbacks 行 → 对外形状（契约 §4.6.2）。
  * 只出 status，不出 is_resolved —— 存储细节不外泄。
  */
-const toFeedback = (row) => ({
+const toFeedback = (row, viewer) => ({
   id: row.id,
   user_id: row.user_id,
-  author_email: row.author_email,
+  ...authorFieldsOf({ author_id: row.user_id, author_email: row.author_email, author_nickname: row.author_nickname }, viewer),
   content: row.content,
   status: RESOLVED_TO_STATUS[Number(row.is_resolved)] ?? 'open',
   created_at: row.created_at,
@@ -74,7 +75,7 @@ const toFeedback = (row) => ({
 })
 
 /** 统一的 SELECT 列清单，避免两处查询口径漂移。 */
-const FEEDBACK_COLUMNS = `f.id, f.user_id, u.email AS author_email, f.content,
+const FEEDBACK_COLUMNS = `f.id, f.user_id, u.email AS author_email, u.nickname AS author_nickname, f.content,
          f.is_resolved, f.created_at, f.resolved_at`
 
 // ---------------------------------------------------------------------------
@@ -160,7 +161,7 @@ feedbackRoutes.post('/feedback', requireAuth, async (c) => {
     .bind(inserted.id)
     .first()
 
-  return c.json({ feedback: toFeedback(created) }, 201)
+  return c.json({ feedback: toFeedback(created, user) }, 201)
 })
 
 // ---------------------------------------------------------------------------
@@ -204,7 +205,7 @@ feedbackRoutes.get('/feedback', requireAdmin, async (c) => {
     .all()
 
   return c.json({
-    feedbacks: results.map(toFeedback),
+    feedbacks: results.map((row) => toFeedback(row, c.get('currentUser'))),
     total: Number(totalRow?.n ?? 0),
   })
 })
@@ -257,5 +258,5 @@ feedbackRoutes.patch('/feedback/:id', requireAdmin, async (c) => {
     .bind(id)
     .first()
 
-  return c.json({ feedback: toFeedback(updated) })
+  return c.json({ feedback: toFeedback(updated, c.get('currentUser')) })
 })

@@ -20,7 +20,13 @@
 // ============================================================================
 
 import { Hono } from 'hono'
-import { hasRoleAtLeast, loadCurrentUser, normalizeRole, requireAuth } from './auth.js'
+import {
+  authorFieldsOf,
+  hasRoleAtLeast,
+  loadCurrentUser,
+  normalizeRole,
+  requireAuth,
+} from './auth.js'
 import { CONTENT_TYPES, getVisibilityFilter, getHiddenFilter, guardOwnership, ownershipError, loadHiddenUsers } from './rbac.js'
 import { snapshotBeforeWrite } from './revisions.js'
 
@@ -39,7 +45,7 @@ const DEFAULT_LIMIT = 20
 const MAX_LIMIT = 100
 
 /** 列表里不带全文，避免一页拉回上百篇 Markdown。 */
-const LIST_COLUMNS = 'd.id, d.title, d.author_id, u.email AS author_email, d.visibility, d.created_at, d.updated_at'
+const LIST_COLUMNS = 'd.id, d.title, d.author_id, u.email AS author_email, u.nickname AS author_nickname, d.visibility, d.created_at, d.updated_at'
 
 // ---------------------------------------------------------------------------
 // 响应辅助
@@ -186,7 +192,7 @@ function makeWikiRouter(spec) {
     // 可见性与 id 条件写在同一条 SQL 里：不可见与不存在返回完全相同的 404，
     // 不泄露「这条内容存在但你看不到」。
     const row = await c.env.DB.prepare(
-      `SELECT d.id, d.title, d.content, d.author_id, u.email AS author_email,
+      `SELECT d.id, d.title, d.content, d.author_id, u.email AS author_email, u.nickname AS author_nickname,
               d.visibility, d.created_at, d.updated_at
          FROM ${table} d
          JOIN users u ON u.id = d.author_id
@@ -196,7 +202,13 @@ function makeWikiRouter(spec) {
       .first()
 
     if (!row) return fail(c, 404, 'NOT_FOUND', 'Not found')
-    return c.json({ [itemKey]: row })
+    const { author_email, author_nickname, ...rest } = row
+    return c.json({
+      [itemKey]: {
+        ...rest,
+        ...authorFieldsOf({ author_id: row.author_id, author_email, author_nickname }, user),
+      },
+    })
   })
 
   // ---- POST 新建（co-creator+，服务端写 author_id） ----
@@ -221,7 +233,20 @@ function makeWikiRouter(spec) {
       .bind(parsed.title, parsed.content, user.id, parsed.visibility)
       .first()
 
-    return c.json({ [itemKey]: { ...row, author_email: user.email } }, 201)
+    // 本人刚建自己的内容：viewer 传自己，会拿到自己的邮箱
+    const { author_email, author_nickname, ...rest } = row
+    return c.json(
+      {
+        [itemKey]: {
+          ...rest,
+          ...authorFieldsOf(
+            { author_id: row.author_id, author_email: user.email, author_nickname: user.nickname },
+            user,
+          ),
+        },
+      },
+      201,
+    )
   })
 
   // ---- PUT 整篇覆盖（归属校验：本人或 admin） ----
@@ -271,7 +296,7 @@ function makeWikiRouter(spec) {
       .run()
 
     const row = await c.env.DB.prepare(
-      `SELECT d.id, d.title, d.content, d.author_id, u.email AS author_email,
+      `SELECT d.id, d.title, d.content, d.author_id, u.email AS author_email, u.nickname AS author_nickname,
               d.visibility, d.created_at, d.updated_at
          FROM ${table} d JOIN users u ON u.id = d.author_id
         WHERE d.id = ?`,
@@ -279,7 +304,13 @@ function makeWikiRouter(spec) {
       .bind(id)
       .first()
 
-    return c.json({ [itemKey]: row })
+    const { author_email, author_nickname, ...rest } = row
+    return c.json({
+      [itemKey]: {
+        ...rest,
+        ...authorFieldsOf({ author_id: row.author_id, author_email, author_nickname }, user),
+      },
+    })
   })
 
   // ---- DELETE 删除（归属校验：本人或 admin，契约 §4.4） ----

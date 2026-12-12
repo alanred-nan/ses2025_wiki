@@ -317,7 +317,7 @@ function renderContentRow(meta, row) {
       hiddenIds.length > 0
         ? el('span', { class: 'tag tag-admin_only', text: `对 ${hiddenIds.length} 人隐藏` })
         : null,
-      el('span', { class: 'muted small', text: row.author_email ?? '' }),
+      el('span', { class: 'muted small', text: row.author_nickname ?? '' }),
       el('span', { class: 'muted small', text: formatTime(row.created_at) }),
     ]),
     el('div', { class: 'item-foot' }, [

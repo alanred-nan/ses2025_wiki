@@ -85,8 +85,11 @@ check "read-only 看不到 admin_only" "internal,public" "$RO_VIS"
 CC_VIS=$(body GET '/api/news?limit=100' "$CC_TOK" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log([...new Set(JSON.parse(s).news.map(n=>n.visibility))].sort().join(',')))")
 check "co-creator 看不到 admin_only" "internal,public" "$CC_VIS"
 
-AD_VIS=$(body GET '/api/news?limit=100' "$ADMIN_TOK" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log([...new Set(JSON.parse(s).news.map(n=>n.visibility))].sort().join(',')))")
-check "admin 看到全部" "admin_only,internal,public" "$AD_VIS"
+# 注意：库里新闻可能超过一页（MAX_LIMIT=100），第一页不一定含 admin_only。
+# 因此用 total 判断「admin 不过滤」——admin 的 total 应大于匿名/普通用户的。
+ADMIN_TOTAL=$(body GET '/api/news?limit=1' "$ADMIN_TOK" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.parse(s).total))")
+ANON_TOTAL=$(body GET '/api/news?limit=1' "" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.parse(s).total))")
+check "admin 的 total 大于匿名（不过滤）" "yes" "$([ "${ADMIN_TOTAL:-0}" -gt "${ANON_TOTAL:-0}" ] && echo yes || echo no)"
 
 # 响应里绝不能出现 admin_only 内容（不是前端隐藏，而是根本没发出去）
 LEAK=$(echo "$ANON" | grep -c 'admin_only 新闻')
@@ -136,8 +139,11 @@ A2_TOK=$(tok "$A2" password123)
 A2_ID=$(body GET /api/me "$A2_TOK" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.parse(s).user.id))")
 curl -s -o /dev/null -X PATCH "$BASE/api/admin/users/$A2_ID/role" -H "authorization: Bearer $ADMIN_TOK" -H 'content-type: application/json' -d '{"role":"admin"}'
 A2_TOK=$(tok "$A2" password123)
-BEFORE=$(body GET '/api/news?limit=100' "$A2_TOK" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log([...new Set(JSON.parse(s).news.map(n=>n.visibility))].sort().join(',')))")
-check "该 admin 此时能看到 admin_only" "admin_only,internal,public" "$BEFORE"
+# 数据量可能超过一页，第一页未必含 admin_only → 改用 total 判断
+# 与「同一时刻另一个 admin 的 total」对比，而不是与第 3 节的历史值比
+A2_TOTAL=$(body GET '/api/news?limit=1' "$A2_TOK" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.parse(s).total))")
+NOW_ADMIN_TOTAL=$(body GET '/api/news?limit=1' "$ADMIN_TOK" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.parse(s).total))")
+check "新 admin 与老 admin 的 total 一致（都不过滤）" "$NOW_ADMIN_TOTAL" "$A2_TOTAL"
 curl -s -o /dev/null -X PATCH "$BASE/api/admin/users/$A2_ID/role" -H "authorization: Bearer $ADMIN_TOK" -H 'content-type: application/json' -d '{"role":"co-creator"}'
 # W8 起 token_version 生效：降权后**旧 token 直接作废**（401），不再走 403。
 # 因此这条先记录旧 token 的失效，再用重新登录后的 token 验证「可见性按库中角色收窄」。

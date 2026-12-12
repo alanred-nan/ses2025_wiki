@@ -17,7 +17,7 @@
 // ============================================================================
 
 import { Hono } from 'hono'
-import { loadCurrentUser, requireAdmin, requireAuth } from './auth.js'
+import { authorFieldsOf, loadCurrentUser, requireAdmin, requireAuth } from './auth.js'
 
 // ---------------------------------------------------------------------------
 // 常量
@@ -96,11 +96,11 @@ async function getQuota(env, userId) {
 // 行 → JSON
 // ---------------------------------------------------------------------------
 
-const toReply = (row) => ({
+const toReply = (row, viewer) => ({
   id: row.id,
   post_id: row.post_id,
   user_id: row.user_id,
-  author_email: row.author_email,
+  ...authorFieldsOf({ author_id: row.user_id, author_email: row.author_email, author_nickname: row.author_nickname }, viewer),
   content: row.content,
   is_hidden: row.is_hidden === 1,
   // 定向隐藏：仅 admin 得到有意义的值（其他用户看不到这些条目）
@@ -108,10 +108,10 @@ const toReply = (row) => ({
   created_at: row.created_at,
 })
 
-const toPost = (row, replies) => ({
+const toPost = (row, replies, viewer) => ({
   id: row.id,
   user_id: row.user_id,
-  author_email: row.author_email,
+  ...authorFieldsOf({ author_id: row.user_id, author_email: row.author_email, author_nickname: row.author_nickname }, viewer),
   content: row.content,
   is_hidden: row.is_hidden === 1,
   hidden_for_user_ids: Array.isArray(row.hidden_for_user_ids) ? row.hidden_for_user_ids : undefined,
@@ -239,7 +239,7 @@ postsRoutes.get('/posts', async (c) => {
     .first()
 
   const { results: postRows } = await c.env.DB.prepare(
-    `SELECT p.id, p.user_id, u.email AS author_email, p.content, p.is_hidden, p.created_at
+    `SELECT p.id, p.user_id, u.email AS author_email, u.nickname AS author_nickname, p.content, p.is_hidden, p.created_at
        FROM posts p
        JOIN users u ON u.id = p.user_id
        ${postWhere}
@@ -263,7 +263,7 @@ postsRoutes.get('/posts', async (c) => {
     const replyBinds = guest || admin ? [] : [user.id]
 
     const { results: replyRows } = await c.env.DB.prepare(
-      `SELECT r.id, r.post_id, r.user_id, u.email AS author_email, r.content, r.is_hidden, r.created_at
+      `SELECT r.id, r.post_id, r.user_id, u.email AS author_email, u.nickname AS author_nickname, r.content, r.is_hidden, r.created_at
          FROM post_replies r
          JOIN users u ON u.id = r.user_id
         WHERE r.post_id IN (${placeholders}) ${replyWhere}
@@ -274,7 +274,7 @@ postsRoutes.get('/posts', async (c) => {
 
     repliesByPost = replyRows.reduce((map, row) => {
       const list = map.get(row.post_id) ?? []
-      list.push(toReply(row))
+      list.push(toReply(row, user))
       map.set(row.post_id, list)
       return map
     }, new Map())
@@ -299,6 +299,7 @@ postsRoutes.get('/posts', async (c) => {
       return toPost(
         admin ? { ...row, hidden_for_user_ids: postHiddenMap.get(row.id) ?? [] } : row,
         replies,
+        user,
       )
     }),
     total: Number(total?.n ?? 0),
@@ -339,14 +340,14 @@ postsRoutes.post('/posts', requireAuth, async (c) => {
   }
 
   const row = await c.env.DB.prepare(
-    `SELECT p.id, p.user_id, u.email AS author_email, p.content, p.is_hidden, p.created_at
+    `SELECT p.id, p.user_id, u.email AS author_email, u.nickname AS author_nickname, p.content, p.is_hidden, p.created_at
        FROM posts p JOIN users u ON u.id = p.user_id
       WHERE p.id = ?`,
   )
     .bind(result.meta.last_row_id)
     .first()
 
-  return c.json({ post: toPost(row, []), quota }, 201)
+  return c.json({ post: toPost(row, [], user), quota }, 201)
 })
 
 // POST /api/posts/:id/replies —— 回复（不计入每日限额）
@@ -386,14 +387,14 @@ postsRoutes.post('/posts/:id/replies', requireAuth, async (c) => {
     .run()
 
   const row = await c.env.DB.prepare(
-    `SELECT r.id, r.post_id, r.user_id, u.email AS author_email, r.content, r.is_hidden, r.created_at
+    `SELECT r.id, r.post_id, r.user_id, u.email AS author_email, u.nickname AS author_nickname, r.content, r.is_hidden, r.created_at
        FROM post_replies r JOIN users u ON u.id = r.user_id
       WHERE r.id = ?`,
   )
     .bind(result.meta.last_row_id)
     .first()
 
-  return c.json({ reply: toReply(row) }, 201)
+  return c.json({ reply: toReply(row, user) }, 201)
 })
 
 // ---------------------------------------------------------------------------
@@ -456,6 +457,8 @@ async function replaceReplyHiddenUsers(env, replyId, userIds) {
 }
 
 postsRoutes.patch('/posts/:id/hidden', requireAdmin, async (c) => {
+  // requireAdmin 已把用户放进 currentUser；这里取出来用于作者字段的邮箱可见性判断
+  const user = c.get('currentUser')
   const postId = Number(c.req.param('id'))
   if (!Number.isInteger(postId) || postId <= 0) return validationError(c, 'Invalid post id')
 
@@ -482,7 +485,7 @@ postsRoutes.patch('/posts/:id/hidden', requireAdmin, async (c) => {
   }
 
   const row = await c.env.DB.prepare(
-    `SELECT p.id, p.user_id, u.email AS author_email, p.content, p.is_hidden, p.created_at
+    `SELECT p.id, p.user_id, u.email AS author_email, u.nickname AS author_nickname, p.content, p.is_hidden, p.created_at
        FROM posts p JOIN users u ON u.id = p.user_id
       WHERE p.id = ?`,
   )
@@ -490,7 +493,7 @@ postsRoutes.patch('/posts/:id/hidden', requireAdmin, async (c) => {
     .first()
 
   const { results: replyRows } = await c.env.DB.prepare(
-    `SELECT r.id, r.post_id, r.user_id, u.email AS author_email, r.content, r.is_hidden, r.created_at
+    `SELECT r.id, r.post_id, r.user_id, u.email AS author_email, u.nickname AS author_nickname, r.content, r.is_hidden, r.created_at
        FROM post_replies r JOIN users u ON u.id = r.user_id
       WHERE r.post_id = ?
       ORDER BY r.created_at ASC, r.id ASC`,
@@ -507,13 +510,15 @@ postsRoutes.patch('/posts/:id/hidden', requireAdmin, async (c) => {
     post: toPost(
       { ...row, hidden_for_user_ids: postHiddenMap.get(postId) ?? [] },
       replyRows.map((r) =>
-        toReply({ ...r, hidden_for_user_ids: replyHiddenMap.get(r.id) ?? [] }),
+        toReply({ ...r, hidden_for_user_ids: replyHiddenMap.get(r.id) ?? [] }, user),
       ),
+      user,
     ),
   })
 })
 
 postsRoutes.patch('/replies/:id/hidden', requireAdmin, async (c) => {
+  const user = c.get('currentUser')
   const replyId = Number(c.req.param('id'))
   if (!Number.isInteger(replyId) || replyId <= 0) return validationError(c, 'Invalid reply id')
 
@@ -538,7 +543,7 @@ postsRoutes.patch('/replies/:id/hidden', requireAdmin, async (c) => {
   }
 
   const row = await c.env.DB.prepare(
-    `SELECT r.id, r.post_id, r.user_id, u.email AS author_email, r.content, r.is_hidden, r.created_at
+    `SELECT r.id, r.post_id, r.user_id, u.email AS author_email, u.nickname AS author_nickname, r.content, r.is_hidden, r.created_at
        FROM post_replies r JOIN users u ON u.id = r.user_id
       WHERE r.id = ?`,
   )
@@ -547,7 +552,7 @@ postsRoutes.patch('/replies/:id/hidden', requireAdmin, async (c) => {
 
   const hiddenMap = await loadReplyHiddenUsers(c.env, [replyId])
   return c.json({
-    reply: toReply({ ...row, hidden_for_user_ids: hiddenMap.get(replyId) ?? [] }),
+    reply: toReply({ ...row, hidden_for_user_ids: hiddenMap.get(replyId) ?? [] }, user),
   })
 })
 

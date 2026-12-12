@@ -120,8 +120,13 @@ async function loadUsers() {
   return userCache
 }
 
-function shortName(email) {
-  const s = String(email ?? '')
+/**
+ * 展示名兜底：服务端已经给出 author_nickname（含“空昵称→邮箱前缀”的回退），
+ * 这里只处理老服务端或异常情况下仍收到邮箱的情形 —— 有 @ 就取前缀，
+ * 避免把完整邮箱露在页面上（契约 §3.3.1）。
+ */
+function shortName(name) {
+  const s = String(name ?? '')
   const at = s.indexOf('@')
   return at > 0 ? s.slice(0, at) : s
 }
@@ -246,7 +251,7 @@ function deleteButton(kind, item, reload) {
 function replyNode(reply, post, reload) {
   const user = currentUser()
   const head = el('div', { class: 'item-head' }, [
-    el('strong', { text: shortName(reply.author_email) }),
+    el('strong', { text: shortName(reply.author_nickname) }),
     el('span', { class: 'muted small', text: formatTime(reply.created_at) }),
   ])
   if (user?.role === 'admin') head.append(...hiddenTags(reply))
@@ -315,7 +320,7 @@ function postNode(post, reload) {
   const user = currentUser()
 
   const head = el('div', { class: 'item-head' }, [
-    el('strong', { text: shortName(post.author_email) }),
+    el('strong', { text: shortName(post.author_nickname) }),
     el('span', { class: 'muted small', text: formatTime(post.created_at) }),
     el('span', { class: 'muted small', text: `· ${post.reply_count} 条回复` }),
   ])

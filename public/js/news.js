@@ -37,7 +37,7 @@ function buildHead(n, user, { onEdit, onDelete }) {
   if (n.location) head.append(el('span', { text: '·' }), el('span', { text: n.location }))
   head.append(
     el('span', { class: `tag tag-${n.visibility}`, text: n.visibility }),
-    el('span', { class: 'muted', text: n.author_email }),
+    el('span', { class: 'muted', text: n.author_nickname }),
   )
 
   // 编辑/删除都只在本人或 admin 时出现（服务端 guardOwnership 再校）

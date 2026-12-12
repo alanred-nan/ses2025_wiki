@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>我的账号 · 班级历史共同记录平台</title>
+    <link rel="stylesheet" href="/css/app.css" />
+  </head>
+  <body>
+    <header id="nav"></header>
+    <main>
+      <h1>我的账号</h1>
+
+      <section id="account-denied" hidden></section>
+
+      <section id="account-panel" hidden>
+        <div class="card">
+          <div class="list-head">
+            <h2>昵称</h2>
+          </div>
+          <p class="muted small">
+            昵称会显示在新闻、纪传、编年、讨论区。<strong>不设昵称时显示你邮箱 @ 前面的部分</strong>。
+            邮箱本身不会展示给其他人。
+          </p>
+          <form id="nickname-form">
+            <div class="field">
+              <label for="nickname-input">昵称（1–20 字符，留空则用邮箱前缀）</label>
+              <input id="nickname-input" type="text" maxlength="20" placeholder="比如：小明" />
+              <div id="nickname-error" class="field-error"></div>
+            </div>
+            <div class="actions">
+              <button id="nickname-save" class="btn btn-primary" type="submit">保存昵称</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="list-head">
+            <h2>账号信息</h2>
+          </div>
+          <div id="account-info"></div>
+        </div>
+      </section>
+    </main>
+    <script type="module" src="/js/account.js"></script>
+  </body>
+</html>

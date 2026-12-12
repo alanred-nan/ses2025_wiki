@@ -84,7 +84,7 @@ async function renderList() {
           el('a', { class: 'item-title', href: `/${cfg.path}?id=${doc.id}`, text: doc.title }),
           el('span', { class: `tag tag-${doc.visibility}`, text: doc.visibility }),
         ]),
-        el('div', { class: 'muted small', text: `更新于 ${formatTime(doc.updated_at)} · ${doc.author_email}` }),
+        el('div', { class: 'muted small', text: `更新于 ${formatTime(doc.updated_at)} · ${doc.author_nickname}` }),
       ]),
     )
     listHost.replaceWith(el('div', { class: 'list' }, nodes))
@@ -243,7 +243,7 @@ async function renderDetail(id) {
     el('h1', { text: doc.title }),
     el('div', { class: 'item-head' }, [
       el('span', { class: `tag tag-${doc.visibility}`, text: doc.visibility }),
-      el('span', { class: 'muted small', text: `${doc.author_email} · 更新于 ${formatTime(doc.updated_at)}` }),
+      el('span', { class: 'muted small', text: `${doc.author_nickname} · 更新于 ${formatTime(doc.updated_at)}` }),
       canEdit
         ? el('a', { class: 'btn btn-ghost', href: `/${cfg.path}?id=${doc.id}&edit=1`, text: '编辑' })
         : el('span', {}),

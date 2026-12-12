@@ -6,7 +6,7 @@
 //   所有来自服务端的字符串一律经 text() 走 textContent。
 // ============================================================================
 
-import { clearToken, getUser } from './api.js'
+import { clearNicknameCache, clearToken, getDisplayName, getUser } from './api.js'
 
 // ---------------------------------------------------------------------------
 // 安全文本
@@ -59,6 +59,7 @@ const NAV_ITEMS = [
   { href: '/feedback', label: '管理员反馈', loginOnly: true },
   // 仅 admin 可见；真正鉴权在服务端
   { href: '/admin', label: '管理', adminOnly: true },
+  { href: '/account', label: '我的账号', loginOnly: true },
   { href: '/login', label: '登录', hideWhenLoggedIn: true },
 ]
 
@@ -98,9 +99,11 @@ export function renderNav() {
     )
   }
 
-  // 已登录：显示邮箱 + 退出
+  // 已登录：显示昵称 + 退出
+  // 不再显示邮箱：导航在公共场合也可能被旁人看到，而邮箱是个人信息。
+  // getDisplayName() 读 getUser() 里缓存过的昵称，拿不到时回退为邮箱前缀。
   if (user) {
-    const who = el('span', { class: 'nav-user', text: user.email })
+    const who = el('span', { class: 'nav-user', text: getDisplayName() })
     const out = el('button', {
       class: 'btn btn-ghost',
       type: 'button',
@@ -108,6 +111,7 @@ export function renderNav() {
       onclick: () => {
         // 1. 先清 token（同步、可靠，不依赖导航是否成功）
         clearToken()
+        clearNicknameCache()
         // 2. 再做整页跳转：确保所有内存中的旧状态（导航栏、已渲染列表）一并丢弃。
         //    用 replace 而非 assign，避免用户按「后退」回到已登录的页面快取。
         location.replace('/')

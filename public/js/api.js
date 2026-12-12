@@ -133,3 +133,52 @@ export async function request(path, { method = 'GET', body, auth = true } = {}) 
 
   return data
 }
+
+// ---------------------------------------------------------------------------
+// 昵称缓存（契约 §3.3.1）
+// ---------------------------------------------------------------------------
+
+/**
+ * JWT 里没有昵称（它是签发时的快照，且昵称可以随时改，塞进 token 会立刻过时）。
+ * 所以昵称单独缓存在 localStorage，由 /api/me 的响应写入。
+ *
+ * 关键约定：**这里只用于 UI 展示**。真正的作者昵称一律来自接口响应里的
+ * author_nickname，不要拿这份缓存去渲染别人的名字。
+ */
+const NICKNAME_KEY = 'nickname'
+
+export function saveNicknameCache(nickname) {
+  try {
+    if (nickname) localStorage.setItem(NICKNAME_KEY, nickname)
+    else localStorage.removeItem(NICKNAME_KEY)
+  } catch {
+    /* 隐私模式等：忽略 */
+  }
+}
+
+/**
+ * 当前用户应显示的昵称。
+ * 缓存miss时回退为邮箱 @ 前缀 —— 与服务端 defaultNicknameFrom 同一口径。
+ */
+export function getDisplayName() {
+  const user = getUser()
+  if (!user) return ''
+  try {
+    const cached = localStorage.getItem(NICKNAME_KEY)
+    if (cached) return cached
+  } catch {
+    /* 忽略 */
+  }
+  const email = String(user.email ?? '')
+  const at = email.indexOf('@')
+  return at > 0 ? email.slice(0, at) : email
+}
+
+/** 登出时清掉昵称缓存，避免下一个登录的人看到上一个人的名字。 */
+export function clearNicknameCache() {
+  try {
+    localStorage.removeItem(NICKNAME_KEY)
+  } catch {
+    /* 忽略 */
+  }
+}

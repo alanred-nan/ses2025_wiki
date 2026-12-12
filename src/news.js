@@ -14,7 +14,13 @@
 // ============================================================================
 
 import { Hono } from 'hono'
-import { hasRoleAtLeast, loadCurrentUser, normalizeRole, requireAuth } from './auth.js'
+import {
+  authorFieldsOf,
+  hasRoleAtLeast,
+  loadCurrentUser,
+  normalizeRole,
+  requireAuth,
+} from './auth.js'
 import { getVisibilityFilter, getHiddenFilter, guardOwnership, ownershipError, loadHiddenUsers } from './rbac.js'
 import { saveRevision, snapshotBeforeWrite } from './revisions.js'
 
@@ -70,13 +76,13 @@ function normalizeTime(value) {
 // 行 → JSON
 // ---------------------------------------------------------------------------
 
-const toNews = (row) => ({
+/** row → JSON。viewer 决定 author_email 是否返回（契约 §3.3.1）。 */
+const toNews = (row, viewer) => ({
   id: row.id,
   time: row.time,
   location: row.location,
   content: row.content,
-  author_id: row.author_id,
-  author_email: row.author_email,
+  ...authorFieldsOf(row, viewer),
   visibility: row.visibility,
   created_at: row.created_at,
 })
@@ -132,7 +138,7 @@ newsRoutes.get('/news', async (c) => {
 
   const { results } = await c.env.DB.prepare(
     `SELECT n.id, n.time, n.location, n.content, n.author_id,
-            u.email AS author_email, n.visibility, n.created_at
+            u.email AS author_email, u.nickname AS author_nickname, n.visibility, n.created_at
        FROM news_events n
        JOIN users u ON u.id = n.author_id
       WHERE ${whereSql}
@@ -151,8 +157,8 @@ newsRoutes.get('/news', async (c) => {
   return c.json({
     news: results.map((row) =>
       normalizeRole(user?.role) === 'admin'
-        ? { ...toNews(row), hidden_for_user_ids: hiddenMap.get(row.id) ?? [] }
-        : toNews(row),
+        ? { ...toNews(row, user), hidden_for_user_ids: hiddenMap.get(row.id) ?? [] }
+        : toNews(row, user),
     ),
     total: Number(totalRow?.n ?? 0),
   })
@@ -238,12 +244,13 @@ newsRoutes.post('/news', requireAuth, async (c) => {
     .bind(time, location, content, user.id, visibility)
     .first()
 
+  // POST 是本人刚建自己的内容，viewer 传 user（本人会拿到自己的邮箱）
   return c.json(
     {
-      news: toNews({
-        ...row,
-        author_email: user.email,
-      }),
+      news: toNews(
+        { ...row, author_email: user.email, author_nickname: user.nickname },
+        user,
+      ),
     },
     201,
   )
@@ -290,14 +297,14 @@ newsRoutes.put('/news/:id', requireAuth, async (c) => {
   // 回读一次，保证响应反映库中事实（不靠拼请求体）
   const row = await c.env.DB.prepare(
     `SELECT n.id, n.time, n.location, n.content, n.author_id,
-            u.email AS author_email, n.visibility, n.created_at
+            u.email AS author_email, u.nickname AS author_nickname, n.visibility, n.created_at
        FROM news_events n JOIN users u ON u.id = n.author_id
       WHERE n.id = ?`,
   )
     .bind(id)
     .first()
 
-  return c.json({ news: toNews(row) })
+  return c.json({ news: toNews(row, user) })
 })
 
 // ---------------------------------------------------------------------------

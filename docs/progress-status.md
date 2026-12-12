@@ -1,7 +1,7 @@
 # 项目进度现状（Progress Status）
 
 > 本文档基于仓库 `alanred-nan/ses2025_wiki` 的 `main` 分支实况与 `concept/` 下设计文档对照生成。
-> **首次生成：W1 中段（仅 T1/T2 完成）**；**最近更新：W8 完成 —— 快照 + token_version + 安全响应头 + 运维文档，W1–W8 全部交付**。
+> **首次生成：W1 中段（仅 T1/T2 完成）**；**最近更新：昵称 + 邮箱隐私收窄 —— 全站展示昵称，邮箱仅本人与管理员可见**。
 > 判断依据 = 仓库里实际存在的文件 + **实际跑通的验收用例**，不采信计划文档中的勾选框。
 >
 > 设计文档：`concept/Structure.md`（架构提案）、`concept/Implementation.md`（8 周落地计划）、`concept/detailed-W1.md`（W1 逐任务拆解）。
@@ -22,9 +22,9 @@
 
 **W8 已完成（收官）：保存快照、`token_version`、安全响应头、运维/使用/复盘三份文档。**
 
-**W8 补遗：内容定向隐藏 —— 新闻/纪传/编年现在可以「对指定用户隐藏」，补上了与讨论区之间的能力差。全量回归 310 条全绿。**
+**W8 补遗：内容定向隐藏 —— 新闻/纪传/编年现在可以「对指定用户隐藏」，补上了与讨论区之间的能力差。**
 
-下一站：**W8（版本快照 + 安全收口）** —— `revisions` 表、`token_version`、运维文档（部署/回滚/D1 备份）。
+**后续补齐：新闻内联编辑（此前只能发和删）、编辑器预览样式修复、昵称与邮箱隐私收窄（全站展示昵称，邮箱不再对他人公开）。全量回归 376 条全绿。**
 
 ### 1.1 变更记录（相对首次快照）
 
@@ -61,6 +61,7 @@
 | **W8** | 快照 + 安全收口 + 运维文档 | 🔴 | 5h | ✅ **完成** | `revisions` 表 + 迁移 0002；Wiki 的 PUT 与三类内容的 DELETE 均存**旧内容**快照（只存不展示，静默失败不阻断主流程）。`users.token_version` + JWT `tv`：改角色递增，旧 token 立即 401（重复设同角色不递增，不无故踢人）。安全响应头四项（nosniff / DENY / Referrer-Policy / CSP）。文档：`operations.md`（部署/备份/回滚/排障）、`user-guide.md`、`retrospective.md`。**24 条用例全过** |
 | **W8-补** | 内容定向隐藏（按用户） | 🔴 | 2.5h | ✅ **完成** | 此前新闻/纪传/编年只有**角色档位**（public/internal/admin_only），无法表达「除了张三其他人都能看」。新增 `content_hidden_users` 表 + 迁移 0003，沿用讨论区 §4.5.8 的定向静音语义。`PATCH /api/content/:type/:id/hidden` 整组覆盖；**列表与详情都叠加过滤**（只过滤列表 = 被隐藏者直读详情可绕过）。与 visibility 取「或」。管理页每条内容可展开勾选面板。**36 条接口用例 + 11 条界面用例全过** |
 | **补** | 新闻内联编辑 | 🔴 | 1.5h | ✅ **完成** | 新闻此前只能发和删、**不能改**（契约 §4.2 只有 GET/POST/DELETE），时间写错只能删了重发、id 与 `created_at` 全部丢失。新增 `PUT /api/news/:id`：走 `guardOwnership`、`co-creator+`、写旧内容快照、**不改 `author_id` 与 `created_at`**。POST/PUT 共用 `readNewsBody` 校验，避免两套口径。前端改为**内联编辑**（新闻无详情端点，跳页还得先造一个）。**23 条接口用例 + 17 条界面用例全过**（契约 §20） |
+| **补** | 昵称 + 邮箱隐私收窄 | 🔴 | 3h | ✅ **完成** | 全站作者展示改为 `author_nickname`，新增 `users.nickname` + 迁移 0004。**邮箱不再对他人公开**（此前所有列表都带 `author_email`，而讨论区匿名可读 = 公网可批量收集同学邮箱）。收窄逻辑集中在 `auth.authorFieldsOf`，只给 **admin 与本人** 返回 `author_email`。新增 `PATCH /api/me` 改昵称与「我的账号」页；导航栏也不再显示邮箱。**28 条接口用例 + 10 条界面用例全过**（契约 §21） |
 | **补** | 编辑器预览样式修复 | ⚪ | 0.3h | ✅ **完成** | 预览容器只写了 `md-preview`，漏了 `md-body`，导致 Markdown 元素的排版样式（h1/p/blockquote/code/table）全部不生效 —— 看起来像「实时渲染有误」。新增 `verify-preview-style.mjs`（15 条）防回归 |
 
 **图例**：✅ 完成 · 🟡 部分完成 · ❌ 未开始
@@ -198,6 +199,7 @@ ses2025_wiki/
 │   ├── discussions.html       ✅ 讨论页（列表/发布/回复）
 │   ├── feedback.html          ✅ 反馈页（提交 + admin 面板，W7）
 │   ├── admin.html             ✅ 管理后台（用户权限 + 内容可见性，W7）
+│   ├── account.html           ✅ 我的账号（改昵称）
 │   ├── css/app.css            ✅ 橙色主题 + responsive + Markdown 正文样式
 │   ├── vendor/                ✅ marked / DOMPurify 浏览器构建（升级需同步）
 │   └── js/
@@ -209,6 +211,7 @@ ses2025_wiki/
 │       ├── wiki.js            ✅ 纪传/编年共用逻辑
 │       ├── feedback.js        ✅ 反馈页：提交表单 + admin 面板（W7）
 │       ├── admin.js           ✅ 管理后台：角色切换 + 可见性切换（W7）
+│       ├── account.js         ✅ 我的账号：昵称编辑
 │       ├── login.js           ✅ 登录
 │       └── signup.js          ✅ 注册
 ├── scripts/
@@ -218,6 +221,9 @@ ses2025_wiki/
 │   ├── verify-w7-feedback.sh  ✅ W7 反馈验收（45 条）
 │   ├── verify-w7-visibility.sh ✅ W7 可见性验收（43 条）
 │   ├── verify-hidden-users.sh ✅ 内容定向隐藏验收（36 条）
+│   ├── verify-news-edit.sh    ✅ 新闻编辑验收（23 条）
+│   ├── verify-preview-style.mjs ✅ 编辑器预览样式回归（15 条）
+│   ├── verify-nickname.sh     ✅ 昵称与邮箱隐私验收（28 条）
 │   └── verify-xss.mjs         ✅ W4 XSS 用例集（42 条）
 └── src/
     ├── index.js               ✅ /api/health + signup + login + me + news + posts + admin 挂载
