@@ -11,7 +11,18 @@
 // ============================================================================
 
 import { getUser, request } from './api.js'
-import { el, emptyState, formatTime, loadingState, renderNav, toast } from './ui.js'
+import {
+  el,
+  emptyState,
+  loadingState,
+  newsTimeMode,
+  newsTimeText,
+  renderNav,
+  timeModeSelect,
+  toast,
+  toDateInput,
+  todayDate,
+} from './ui.js'
 
 renderNav()
 
@@ -20,6 +31,31 @@ const listHost = document.getElementById('news-list')
 const CONTENT_MAX = 5000
 const LOCATION_MAX = 200
 const TIME_LABEL_MAX = 50
+
+/**
+ * 新闻的插入位置下拉：把「放到第 X 位」换算成 sort_position 的选项值。
+ *
+ * 排序规则（契约 §4.2，迁移 0009 起）：sort_position 为数字的排在前、按位置 ASC；
+ * 其余按 time DESC, id DESC（服务端给的顺序即是）。0 = 置顶（最前）；
+ * k = 插到第 k 条未定位新闻之后。任何形态的新闻都可以指定位置。
+ *
+ * @param {Array<{id:number, time_label?:string|null, sort_position?:number|null, time?:string, time_mode?:string, range_end?:string|null}>} news
+ *        服务端按当前排序规则返回的**全部**可读新闻（不含正在编辑的这条）
+ */
+function positionOptions(news, current) {
+  const others = news.filter((n) => n.id !== current.id)
+  const options = [{ value: 0, label: '置顶（最前）' }]
+
+  let rank = 0
+  for (const n of others) {
+    if (typeof n.sort_position === 'number') continue
+    rank++
+    const text = newsTimeText(n)
+    options.push({ value: rank, label: `在第 ${rank} 条（${text}）之后` })
+  }
+
+  return options
+}
 
 /** ISO 字符串 → datetime-local 输入框要的 'YYYY-MM-DDTHH:MM'（本地时区）。 */
 function toDatetimeLocal(iso) {
@@ -32,10 +68,9 @@ function toDatetimeLocal(iso) {
 
 /** 只读视图的头部（时间 / 地点 / 可见性 / 作者）。 */
 function buildHead(n, user, { onEdit, onDelete }) {
-  // 有自定义时间词条就显示词条（「2019年春」「初三上学期期中考」），
-  // 没有才显示精确时间戳 —— 词条才是作者想让人看到的那部分。
+  // 有自定义时间词条就显示词条，否则按时间形态显示（精确时间戳 / 日期 / 区间）
   const head = el('div', { class: 'item-head' }, [
-    el('strong', { text: n.time_label ? n.time_label : formatTime(n.time) }),
+    el('strong', { text: newsTimeText(n) }),
   ])
   if (n.location) head.append(el('span', { text: '·' }), el('span', { text: n.location }))
   head.append(
@@ -69,44 +104,83 @@ function buildHead(n, user, { onEdit, onDelete }) {
   return head
 }
 
-/** 可编辑表单：时间 / 地点 / 内容 / 可见性。新建与编辑共用。 */
-function buildForm({ initial, submitText, onSubmit, onCancel }) {
-  // 时间有两种形态（契约 §4.2）：
-  //   - 精确时间：datetime-local，排序键也是它。
-  //   - 自定义词条：自由文字（如「2019年春」），排序退化为录入时间。
-  // 表单顶部用下拉二选一，选中哪种就只显示对应的输入框。
-  const hasLabel = Boolean(initial.time_label)
-  const modeSelect = el(
-    'select',
-    {},
-    [
-      el('option', { value: 'exact', text: '精确时间', selected: !hasLabel }),
-      el('option', { value: 'label', text: '自定义词条', selected: hasLabel }),
-    ],
-  )
+/** 可编辑表单：时间 / 地点 / 内容 / 可见性 / 排序位置。新建与编辑共用。 */
+function buildForm({ initial, submitText, onSubmit, onCancel, allNews = [] }) {
+  // 时间三种形态（契约 §4.2，迁移 0010）：
+  //   - 精确时间（exact）：datetime-local，排序键就是它。
+  //   - 精确到天（day）：date，服务端归一为当天 00:00:00 UTC。
+  //   - 时间区间（range）：起止两个 date，**以区间头一天排序**，range_end 只用于展示。
+  // 时间词条（time_label）在每种形态下都是选填的显示文本。
+  const initialMode = newsTimeMode(initial)
+  const modeSelect = timeModeSelect(initialMode)
 
   const timeInput = el('input', {
     type: 'datetime-local',
     value: toDatetimeLocal(initial.time ?? new Date().toISOString()),
   })
+  const dayInput = el('input', {
+    type: 'date',
+    value: toDateInput(initial.time ?? new Date().toISOString()) || todayDate(),
+  })
+  const rangeStartInput = el('input', {
+    type: 'date',
+    value: toDateInput(initial.time ?? new Date().toISOString()) || todayDate(),
+  })
+  const rangeEndInput = el('input', {
+    type: 'date',
+    value: initial.range_end ? toDateInput(initial.range_end) : todayDate(),
+  })
   const labelInput = el('input', {
     type: 'text',
     maxlength: String(TIME_LABEL_MAX),
-    placeholder: '如：2019年春 / 初三上学期期中考',
+    placeholder: '如：2019年春 / 初三上学期期中考（选填）',
     value: initial.time_label ?? '',
   })
 
+  // 插入位置（所有形态可用）：决定这条新闻排在列表哪一位。
+  // 选项是「置顶（最前）」与「在第 k 条（时间）之后」。
+  const options = positionOptions(allNews, initial)
+  const posSelect = el('select', {}, options.map((o) =>
+    el('option', {
+      value: String(o.value),
+      text: o.label,
+    }),
+  ))
+  // 已保存的位置不在选项里（数值超出当前条数）时补一个让它能显示并可选
+  if (initial.sort_position !== null && initial.sort_position !== undefined && !options.some((o) => o.value === initial.sort_position)) {
+    posSelect.append(el('option', { value: String(initial.sort_position), text: `当前的位置（第 ${initial.sort_position} 位）` }))
+  }
+  // 选中当前已保存的位置（没有保存的默认选第一个「置顶」）
+  const savedPos = initial.sort_position ?? options[0].value
+  if (String(savedPos) !== String(posSelect.value)) posSelect.value = String(savedPos)
+
   const exactField = el('div', { class: 'field' }, [el('label', { text: '时间' }), timeInput])
+  const dayField = el('div', { class: 'field' }, [el('label', { text: '哪一天' }), dayInput])
+  const rangeField = el('div', { class: 'field' }, [
+    el('label', { text: '时间区间' }),
+    el('div', { class: 'range-inputs' }, [
+      rangeStartInput,
+      el('span', { class: 'muted', text: ' 至 ' }),
+      rangeEndInput,
+    ]),
+    el('span', { class: 'muted small', text: ' 以区间头一天排序' }),
+  ])
   const labelField = el('div', { class: 'field' }, [
-    el('label', { text: '时间词条' }),
+    el('label', { text: '时间词条（选填）' }),
     labelInput,
-    el('span', { class: 'muted small', text: ' 词条最长 50 字；排序按录入时间' }),
+    el('span', { class: 'muted small', text: ' 有词条时列表显示词条，否则显示所选时间；最长 50 字' }),
+  ])
+  const posField = el('div', { class: 'field' }, [
+    el('label', { text: '插入位置（选填）' }),
+    posSelect,
+    el('span', { class: 'muted small', text: ' 选择这条新闻在列表中的位置；默认按时间排序' }),
   ])
 
   const applyMode = () => {
-    const useLabel = modeSelect.value === 'label'
-    exactField.hidden = useLabel
-    labelField.hidden = !useLabel
+    const mode = modeSelect.value
+    exactField.hidden = mode !== 'exact'
+    dayField.hidden = mode !== 'day'
+    rangeField.hidden = mode !== 'range'
   }
   modeSelect.addEventListener('change', applyMode)
 
@@ -151,7 +225,10 @@ function buildForm({ initial, submitText, onSubmit, onCancel }) {
   const form = el('form', { class: 'card news-form' }, [
     el('div', { class: 'field' }, [el('label', { text: '时间方式' }), modeSelect]),
     exactField,
+    dayField,
+    rangeField,
     labelField,
+    posField,
     el('div', { class: 'field' }, [el('label', { text: '地点' }), locationInput]),
     el('div', { class: 'field' }, [
       el('label', { text: '可见性' }),
@@ -169,22 +246,43 @@ function buildForm({ initial, submitText, onSubmit, onCancel }) {
     e.preventDefault()
     errorBox.textContent = ''
 
-    const useLabel = modeSelect.value === 'label'
+    const mode = modeSelect.value
     const timeLabel = labelInput.value.trim()
-    const rawTime = timeInput.value
 
-    if (useLabel) {
-      if (!timeLabel) {
-        errorBox.textContent = '请输入时间词条'
-        return
-      }
-      if (timeLabel.length > TIME_LABEL_MAX) {
-        errorBox.textContent = `时间词条最长 ${TIME_LABEL_MAX} 字`
-        return
-      }
-    } else if (!rawTime) {
-      errorBox.textContent = '请选择时间'
+    if (timeLabel.length > TIME_LABEL_MAX) {
+      errorBox.textContent = `时间词条最长 ${TIME_LABEL_MAX} 字`
       return
+    }
+
+    // 按形态组装时间字段（与 home.js 的发布表单同一套规则）
+    let timeBody
+    if (mode === 'day') {
+      if (!dayInput.value) {
+        errorBox.textContent = '请选择日期'
+        return
+      }
+      timeBody = { time_mode: 'day', time: dayInput.value, range_end: null }
+    } else if (mode === 'range') {
+      if (!rangeStartInput.value || !rangeEndInput.value) {
+        errorBox.textContent = '请选择区间起止日期'
+        return
+      }
+      if (rangeEndInput.value < rangeStartInput.value) {
+        errorBox.textContent = '区间结束日期不能早于开始日期'
+        return
+      }
+      timeBody = { time_mode: 'range', time: rangeStartInput.value, range_end: rangeEndInput.value }
+    } else {
+      if (!timeInput.value) {
+        errorBox.textContent = '请选择时间'
+        return
+      }
+      const parsed = new Date(timeInput.value)
+      if (Number.isNaN(parsed.getTime())) {
+        errorBox.textContent = '时间格式不合法'
+        return
+      }
+      timeBody = { time_mode: 'exact', time: parsed.toISOString(), range_end: null }
     }
 
     const content = contentInput.value.trim()
@@ -197,11 +295,9 @@ function buildForm({ initial, submitText, onSubmit, onCancel }) {
     submitBtn.textContent = '保存中…'
     try {
       await onSubmit({
-        // 精确时间：datetime-local 给的是本地时间字符串，转成 ISO 交由服务端归一化。
-        // 自定义词条：time 留空由服务端用录入时间兜底，time_label 存词条。
-        ...(useLabel
-          ? { time_label: timeLabel }
-          : { time: new Date(rawTime).toISOString(), time_label: null }),
+        ...timeBody,
+        time_label: timeLabel || null,
+        sort_position: Number(posSelect.value),
         location: locationInput.value.trim(),
         content,
         visibility: visSelect.value,
@@ -246,11 +342,13 @@ function newsItem(n) {
     const form = buildForm({
       initial: n,
       submitText: '保存',
+      allNews: currentNews,
       onSubmit: async (payload) => {
         const data = await request(`/api/news/${n.id}`, { method: 'PUT', body: payload })
-        Object.assign(n, data.news) // 用服务端回读的值，不信本地拼的
+        Object.assign(n, data.news)
         toast('已保存')
-        renderRead()
+        // 位置/时间变了，列表顺序可能变化；重拉一次，让「第 X 位」的选项描述也刷新
+        await load(0)
       },
       onCancel: renderRead,
     })
@@ -282,6 +380,7 @@ function mountComposer() {
     form = buildForm({
       initial: { time: new Date().toISOString(), content: '', visibility: 'public' },
       submitText: '发布',
+      allNews: currentNews,
       onSubmit: async (payload) => {
         await request('/api/news', { method: 'POST', body: payload })
         toast('已发布')
@@ -307,20 +406,27 @@ function mountComposer() {
   host.replaceChildren(buildToggle())
 }
 
+let currentNews = []
+
 async function load(page = 0) {
   const limit = 20
   listHost.replaceChildren(loadingState())
   try {
-    // auth: false：匿名也能读（带了 token 也不会更松，可见性由服务端按库中身份决定）
-    const data = await request(`/api/news?limit=${limit}&offset=${page * limit}`, { auth: false })
-    if (data.news.length === 0) {
+    // 位置下拉要「第 X 位」，所以顺带取全量可读列表（本年级量级很小，一次拉完）。
+    // 分页显示仍然每页 20 条：全量拿到后本地切片。
+    const data = await request(`/api/news?limit=100&offset=0`, { auth: false })
+    currentNews = data.news
+    const all = data.news
+    const start = page * limit
+    const pageNews = all.slice(start, start + limit)
+    if (pageNews.length === 0) {
       listHost.replaceChildren(emptyState('暂无内容'))
       return
     }
-    const nodes = data.news.map(newsItem)
+    const nodes = pageNews.map(newsItem)
 
     // 分页条
-    const totalPages = Math.max(1, Math.ceil(data.total / limit))
+    const totalPages = Math.max(1, Math.ceil(all.length / limit))
     if (totalPages > 1) {
       const pager = el('div', { class: 'item-head', style: 'justify-content:center;margin-top:8px' })
       const prev = el('button', { class: 'btn btn-ghost', type: 'button', text: '上一页' })

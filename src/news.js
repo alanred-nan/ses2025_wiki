@@ -34,6 +34,8 @@ const CONTENT_MAX = 5000
 const LOCATION_MAX = 200
 const TIME_LABEL_MAX = 50
 const VISIBILITIES = Object.freeze(['public', 'internal', 'admin_only'])
+// 时间形态（迁移 0010）：精确时间 / 精确到天 / 时间区间
+const TIME_MODES = Object.freeze(['exact', 'day', 'range'])
 
 const DEFAULT_LIMIT = 20
 const MAX_LIMIT = 100
@@ -73,6 +75,25 @@ function normalizeTime(value) {
   return new Date(ms).toISOString()
 }
 
+/**
+ * 规范化「只有日期」的时间（时间形态 day / range，契约 §4.2）。
+ *
+ * 只接受 `YYYY-MM-DD`（Date 解析器对 `2024/1/5`、`Jan 5` 等宽松写法也能解析，
+ * 但那是本地时区/歧义格式，统一拒绝，避免同一条记录在不同时区落到不同天）。
+ *
+ * @returns {string|null} 合法则原样返回 'YYYY-MM-DD'，否则 null
+ */
+function normalizeDate(value) {
+  if (typeof value !== 'string') return null
+  const raw = value.trim()
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return null
+  const ms = Date.parse(`${raw}T00:00:00.000Z`)
+  if (Number.isNaN(ms)) return null
+  // 拒绝不存在的日期（如 2024-02-30 会被 Date 解析成 3 月 1 日）：回写后必须与原文一致
+  if (new Date(ms).toISOString().slice(0, 10) !== raw) return null
+  return raw
+}
+
 // ---------------------------------------------------------------------------
 // 行 → JSON
 // ---------------------------------------------------------------------------
@@ -86,7 +107,10 @@ function normalizeTime(value) {
 const toNews = (row, viewer) => ({
   id: row.id,
   time: row.time,
+  time_mode: row.time_mode ?? 'exact',
+  range_end: row.range_end ?? null,
   time_label: row.time_label ?? null,
+  sort_position: row.sort_position ?? null,
   location: row.location,
   content: row.content,
   ...authorFieldsOf(row, viewer),
@@ -143,17 +167,33 @@ newsRoutes.get('/news', async (c) => {
     .bind(...whereParams)
     .first()
 
-  const { results } = await c.env.DB.prepare(
-    `SELECT n.id, n.time, n.time_label, n.location, n.content, n.author_id,
-            u.username AS author_username, u.nickname AS author_nickname, n.visibility, n.created_at
+  // 排序规则（契约 §4.2，迁移 0008 起）：
+  //   先把按旧规则排好的列表（time DESC, id DESC）读出来；
+  //   sort_position = k 表示「插到第 k 条未定位新闻之后」（k = 未定位新闻的序号，
+  //   取 0 表示置顶），所以最终顺序 = 未定位新闻里第 k 条之后夹着那条定位新闻。
+  //   这样「插入位置」下拉里的「在第 k 条（…）之后」与实际落点严格一致；
+  //   定位值大于末尾的自动落到列表最后。
+  //   仍分两次查询是为了让 LIMIT/OFFSET 作用在**最终顺序**上。
+  const allRows = await c.env.DB.prepare(
+    `SELECT n.id, n.time, n.time_mode, n.range_end, n.time_label, n.sort_position, n.location,
+            n.content, n.author_id, u.username AS author_username, u.nickname AS author_nickname,
+            n.visibility, n.created_at
        FROM news_events n
        JOIN users u ON u.id = n.author_id
       WHERE ${whereSql}
-      ORDER BY n.time DESC, n.id DESC
-      LIMIT ? OFFSET ?`,
+      ORDER BY n.time DESC, n.id DESC`,
   )
-    .bind(...whereParams, limit, offset)
+    .bind(...whereParams)
     .all()
+
+  const timed = allRows.results.filter((r) => typeof r.sort_position === 'number')
+  const unpositioned = allRows.results.filter((r) => typeof r.sort_position !== 'number')
+  const ordered = [...unpositioned]
+  for (const r of timed.sort((a, b) => a.sort_position - b.sort_position)) {
+    const k = Math.max(0, Math.min(r.sort_position, unpositioned.length))
+    ordered.splice(k, 0, r)
+  }
+  const results = ordered.slice(offset, offset + limit)
 
   // admin 额外拿到隐藏名单，管理页才能展示与编辑（契约 §4.8）
   let hiddenMap = new Map()
@@ -183,16 +223,34 @@ newsRoutes.get('/news', async (c) => {
  * 解析新闻载荷。POST 与 PUT 形状完全相同，因此校验只写一遍 ——
  * 两套实现最容易出现「新建时校验严、编辑时校验宽」的不一致。
  *
- * 时间有两种形态（契约 §4.2）：
- *   1. 精确时间：body.time 是 ISO 8601 —— time_label 为 null。
- *   2. 自定义词条：body.time_label 是文字（如「2019年春」）—— 此时 body.time
- *      可以省略，服务端用录入时间兜底，保证排序键始终存在（time 是 NOT NULL）。
- *      两者都给了就都存：time 用来排序，time_label 用来显示。
+ * 时间形态（契约 §4.2，迁移 0010）有三种：
+ *   1. exact —— 精确时间：body.time 是 ISO 8601。
+ *   2. day   —— 精确到天：body.time 是 'YYYY-MM-DD'，服务端归一为当天 00:00:00 UTC
+ *               （按天倒序排序即可）。全天事件。
+ *   3. range —— 时间区间：body.time 是区间头一天、body.range_end 是区间最后一天
+ *               （都是 'YYYY-MM-DD'，range_end 必须 ≥ time）。**以区间头一天（time）
+ *               排序**；range_end 只用于展示（「A ~ B」）。
+ *   新的 range 模式里，body.range_end 在 PUT 时是必填的（整条覆盖语义，与 POST 相同）。
  *
- * @returns {{time:string, time_label:string|null, content:string, location:string|null, visibility:string} | {error:string}}
+ * time_label（显示用时间词条）在**每种形态下都是选填**：有则列表优先显示词条，
+ * 没有则显示算出来的时间文本（精确时间戳 / 日期 / 区间）。
+ *
+ * 兼容旧调用：不传 time_mode 时按 exact 处理；只传 time_label 不传 time 时按旧行为
+ * 用录入时间兜底（排序键），以便旧客户端/脚本仍能工作。
+ *
+ * @returns {{time:string, time_mode:string, range_end:string|null, time_label:string|null, sort_position:number|null, content:string, location:string|null, visibility:string} | {error:string}}
  */
 function readNewsBody(body) {
-  // time_label（可选）：自定义时间词条。空串 = 清除词条。
+  // time_mode（可选，缺省 exact）
+  let timeMode = 'exact'
+  if (body.time_mode !== undefined && body.time_mode !== null && body.time_mode !== '') {
+    if (!TIME_MODES.includes(body.time_mode)) {
+      return { error: `time_mode must be one of ${TIME_MODES.join(', ')}` }
+    }
+    timeMode = body.time_mode
+  }
+
+  // time_label（可选，所有形态通用）：显示用时间词条。空串 = 清除词条。
   let timeLabel = null
   if (body.time_label !== undefined && body.time_label !== null) {
     if (typeof body.time_label !== 'string') {
@@ -205,17 +263,44 @@ function readNewsBody(body) {
     timeLabel = trimmed.length > 0 ? trimmed : null
   }
 
-  // time：精确时间。有词条时允许省略（走下面的兜底）。
+  // time：按形态解析
   let time = null
-  if (body.time !== undefined && body.time !== null && String(body.time).trim() !== '') {
-    time = normalizeTime(body.time)
-    if (!time) return { error: 'time must be a valid ISO 8601 string' }
+  let rangeEnd = null
+  if (timeMode === 'range') {
+    time = normalizeDate(body.time)
+    if (!time) return { error: 'time must be a valid date (YYYY-MM-DD) for time_mode=range' }
+    rangeEnd = normalizeDate(body.range_end)
+    if (!rangeEnd) return { error: 'range_end must be a valid date (YYYY-MM-DD) for time_mode=range' }
+    if (rangeEnd < time) return { error: 'range_end must be on or after time' }
+    // 排序键 = 区间头一天 00:00:00 UTC（「以区间头一天排序」）
+    time = `${time}T00:00:00.000Z`
+  } else if (timeMode === 'day') {
+    const d = normalizeDate(body.time)
+    if (!d) return { error: 'time must be a valid date (YYYY-MM-DD) for time_mode=day' }
+    time = `${d}T00:00:00.000Z`
+  } else {
+    // exact：body.time 是 ISO 8601；允许省略（旧行为：用录入时间兜底）
+    if (body.time !== undefined && body.time !== null && String(body.time).trim() !== '') {
+      time = normalizeTime(body.time)
+      if (!time) return { error: 'time must be a valid ISO 8601 string' }
+    }
+    if (!time) {
+      if (!timeLabel) return { error: 'time must be a valid ISO 8601 string' }
+      // 只有词条：排序键取录入时间（此时此刻），显示值用词条。
+      time = new Date().toISOString()
+    }
   }
-  if (!time) {
-    // 既没有精确时间也没有词条 → 无法排序也无法显示，直接拒。
-    if (!timeLabel) return { error: 'time must be a valid ISO 8601 string' }
-    // 只有词条：排序键取录入时间（此时此刻），显示值用词条。
-    time = new Date().toISOString()
+
+  // sort_position（可选）：插入位置，**所有形态都可以指定**（不再只限词条新闻）。
+  //   null/缺省 → 按默认排序（time DESC）；
+  //   0 = 置顶（插到第 0 条未定位新闻之前）；正整数 k = 插到第 k 条未定位新闻之后。
+  let sortPosition = null
+  if (body.sort_position !== undefined && body.sort_position !== null && body.sort_position !== '') {
+    const rawPos = typeof body.sort_position === 'string' ? Number(body.sort_position) : body.sort_position
+    if (typeof rawPos !== 'number' || !Number.isInteger(rawPos) || rawPos < 0) {
+      return { error: 'sort_position must be a non-negative integer' }
+    }
+    sortPosition = rawPos
   }
 
   if (typeof body.content !== 'string') {
@@ -249,7 +334,16 @@ function readNewsBody(body) {
     visibility = body.visibility
   }
 
-  return { time, time_label: timeLabel, content, location, visibility }
+  return {
+    time,
+    time_mode: timeMode,
+    range_end: rangeEnd,
+    time_label: timeLabel,
+    sort_position: sortPosition,
+    content,
+    location,
+    visibility,
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -269,15 +363,15 @@ newsRoutes.post('/news', requireAuth, async (c) => {
 
   const parsed = readNewsBody(body)
   if (parsed.error) return validationError(c, parsed.error)
-  const { time, time_label, content, location, visibility } = parsed
+  const { time, time_mode, range_end, time_label, sort_position, content, location, visibility } = parsed
 
   // author_id 只取服务端回查到的 id —— body 里的 author_id 被彻底忽略（契约 §4.2）
   const row = await c.env.DB.prepare(
-    `INSERT INTO news_events (time, time_label, location, content, author_id, visibility)
-     VALUES (?, ?, ?, ?, ?, ?)
-     RETURNING id, time, time_label, location, content, author_id, visibility, created_at`,
+    `INSERT INTO news_events (time, time_mode, range_end, time_label, sort_position, location, content, author_id, visibility)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+     RETURNING id, time, time_mode, range_end, time_label, sort_position, location, content, author_id, visibility, created_at`,
   )
-    .bind(time, time_label, location, content, user.id, visibility)
+    .bind(time, time_mode, range_end, time_label, sort_position, location, content, user.id, visibility)
     .first()
 
   // POST 是本人刚建自己的内容，viewer 传 user（本人会拿到自己的展示名）
@@ -314,7 +408,7 @@ newsRoutes.put('/news/:id', requireAuth, async (c) => {
 
   const parsed = readNewsBody(body)
   if (parsed.error) return validationError(c, parsed.error)
-  const { time, time_label, content, location, visibility } = parsed
+  const { time, time_mode, range_end, time_label, sort_position, content, location, visibility } = parsed
 
   // 快照（W8）：存一份**旧内容**，补上「后写覆盖丢内容」。
   // 必须自己回查完整行 —— guard.row 只含 id / author_id / visibility。
@@ -324,16 +418,18 @@ newsRoutes.put('/news/:id', requireAuth, async (c) => {
   // news_events 表没有 updated_at 列，所以编辑后没有额外时间戳。
   await c.env.DB.prepare(
     `UPDATE news_events
-        SET time = ?, time_label = ?, location = ?, content = ?, visibility = ?
+        SET time = ?, time_mode = ?, range_end = ?, time_label = ?, sort_position = ?,
+            location = ?, content = ?, visibility = ?
       WHERE id = ?`,
   )
-    .bind(time, time_label, location, content, visibility, id)
+    .bind(time, time_mode, range_end, time_label, sort_position, location, content, visibility, id)
     .run()
 
   // 回读一次，保证响应反映库中事实（不靠拼请求体）
   const row = await c.env.DB.prepare(
-    `SELECT n.id, n.time, n.time_label, n.location, n.content, n.author_id,
-            u.username AS author_username, u.nickname AS author_nickname, n.visibility, n.created_at
+    `SELECT n.id, n.time, n.time_mode, n.range_end, n.time_label, n.sort_position, n.location,
+            n.content, n.author_id, u.username AS author_username, u.nickname AS author_nickname,
+            n.visibility, n.created_at
        FROM news_events n JOIN users u ON u.id = n.author_id
       WHERE n.id = ?`,
   )

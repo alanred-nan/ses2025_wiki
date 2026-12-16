@@ -60,16 +60,21 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(username);
 -- news_events —— 新闻事件（结构化，一行一记录；首页滚动来源）
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS news_events (
-  id         INTEGER PRIMARY KEY AUTOINCREMENT,
-  time       TEXT NOT NULL,                    -- 排序键：新闻发生时间，ISO 8601
-  time_label TEXT,                             -- 自定义时间词条（如「2019年春」），可空；非空时优先显示
-              CHECK (time_label IS NULL OR length(time_label) BETWEEN 1 AND 50),
-  location   TEXT,                             -- 可空
-  content    TEXT NOT NULL,
-  author_id  INTEGER NOT NULL REFERENCES users(id),
-  visibility TEXT NOT NULL DEFAULT 'public'
-             CHECK (visibility IN ('public','internal','admin_only')),
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  time          TEXT NOT NULL,                 -- 排序键：exact=新闻发生时间 ISO 8601；day=当天 00:00:00 UTC；range=区间头一天 00:00:00 UTC
+  time_mode     TEXT NOT NULL DEFAULT 'exact'  -- 时间形态（迁移 0010）：exact 精确时间 / day 精确到天 / range 时间区间
+                CHECK (time_mode IN ('exact','day','range')),
+  range_end     TEXT,                          -- 仅 range 模式：区间结束日 'YYYY-MM-DD'；其余模式 NULL
+  time_label    TEXT,                          -- 显示用时间词条（如「2019年春」），选填、可空；非空时优先显示
+                CHECK (time_label IS NULL OR length(time_label) BETWEEN 1 AND 50),
+  sort_position INTEGER,                       -- 插入位置（迁移 0008/0009）：NULL=按 time DESC；0=置顶；k=插到第 k 条未定位新闻之后
+                CHECK (sort_position IS NULL OR sort_position >= 0),
+  location      TEXT,                          -- 可空
+  content       TEXT NOT NULL,
+  author_id     INTEGER NOT NULL REFERENCES users(id),
+  visibility    TEXT NOT NULL DEFAULT 'public'
+                CHECK (visibility IN ('public','internal','admin_only')),
+  created_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE INDEX IF NOT EXISTS idx_news_created    ON news_events(created_at DESC);

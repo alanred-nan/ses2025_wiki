@@ -42,7 +42,7 @@ const RESPONSE_KEY = Object.freeze({
  * 分开写而不是取 *，避免将来加列时把内部字段（如 is_hidden）带出去。
  */
 const SELECT_COLUMNS = Object.freeze({
-  news: 'n.id, n.time, n.time_label, n.location, n.content, n.author_id, u.username AS author_username, u.nickname AS author_nickname, n.visibility, n.created_at',
+  news: 'n.id, n.time, n.time_mode, n.range_end, n.time_label, n.location, n.content, n.author_id, u.username AS author_username, u.nickname AS author_nickname, n.visibility, n.created_at',
   biographies:
     'd.id, d.title, d.content, d.author_id, u.username AS author_username, u.nickname AS author_nickname, d.visibility, d.created_at, d.updated_at',
   events:

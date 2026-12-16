@@ -87,6 +87,12 @@ npm run db:migrate:remote
 > 迁移前**务必**先 `npm run db:export` 备份；迁移后旧账号的登录标识变成推导出来的用户名
 > （大小写不敏感，重复的会追加 `_<id>`），请提前告知使用者。
 > 迁移 0007 只是给 `news_events` 加一列 `time_label`，无风险。
+> 迁移 0008 再给 `news_events` 加一列 `sort_position`（插入位置，可空），同样无风险。
+> **迁移 0010 会重建 `news_events` 表**：加上 `time_mode`（`exact`/`day`/`range`，默认 `exact`）与 `range_end`（可空），
+> 并把已有的 `time_label` / `sort_position` 原样保留；旧数据全部记为 `exact`，无需数据处理，但**依然会 DROP 旧表**，
+> 执行前照例 `npm run db:export` 备份。
+> **任何改了 `src/news.js` 字段的版本，部署前务必先跑 `npm run db:migrate:remote`** ——
+> 少了新列，接口会在 SQL 层直接报错，前端就表现为满屏「加载失败：Server error」。
 
 ### 1.4 生产密钥
 

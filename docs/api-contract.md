@@ -264,18 +264,27 @@ public | internal | admin_only
 | 方法 | 路径 | 鉴权 | 请求 | 响应 |
 |---|---|---|---|---|
 | GET | `/api/news?limit=5&offset=0` | 否（按可见性收窄） | — | `{ "news": [ NewsItem ], "total": 37 }` |
-| POST | `/api/news` | 是 + `co-creator`/`admin` | `{ "time": "...", "location": "", "content": "...", "visibility": "public" }` | `201 { "news": NewsItem }` |
+| POST | `/api/news` | 是 + `co-creator`/`admin` | `{ "time_mode": "exact", "time": "...", "range_end": null, "time_label": null, "sort_position": null, "location": "", "content": "...", "visibility": "public" }` | `201 { "news": NewsItem }` |
 | PUT | `/api/news/:id` | 是 + `co-creator`/`admin`，且归属校验（本人或 admin） | 同 POST | `200 { "news": NewsItem }` |
 
 ```json
 // NewsItem
-{ "id": 1, "time": "2025-01-01T00:00:00Z", "time_label": null, "location": "教室", "content": "...",
+{ "id": 1, "time": "2025-01-01T00:00:00Z", "time_mode": "exact", "range_end": null,
+  "time_label": null, "sort_position": null,
+  "location": "教室", "content": "...",
   "author_id": 2, "author_nickname": "小明", "visibility": "public", "created_at": "..." }
 ```
 
 - `author_id` **由服务端从 D1 回查到的 `currentUser` 取，忽略请求体中的同名字段**（§11.2 已实测伪造无效）。
-- `content` 上限 5000 字符；`time` 必须是 ISO 8601（服务端归一化为 UTC `...Z`，纯数字字符串一律拒绝）；`location` 可空、上限 200；`visibility` 缺省 `public`。
-- **`time_label`**（可选）：自定义时间词条，如「2019年春」「初三上学期期中考」，最长 50 字。列表显示时：有 `time_label` 则显示词条，否则显示 `time`。排序**始终按 `time`**（DESC）—— 词条模式下 `time` 由服务端用录入时间兜底，确保每条都有可排序的时间戳。POST/PUT 请求可传 `time_label`（字符串，1–50 字，空串或 `null` = 清除词条）。
+- `content` 上限 5000 字符；`location` 可空、上限 200；`visibility` 缺省 `public`。
+- **`time_mode`**（迁移 0010）：时间形态，`exact`（默认，精确时间）/ `day`（精确到天）/ `range`（时间区间）。决定 `time` 的解析与归一化方式：
+  - `exact`：`time` 为 ISO 8601，服务端归一化为 UTC `...Z`（纯数字字符串一律拒绝）；若缺省但带了 `time_label`，`time` 用录入时间兜底；两者都没给 → `400`。
+  - `day`：`time` 为 `YYYY-MM-DD`，服务端归一为当天 `00:00:00.000Z`（UTC 零点），`range_end` 必须为 `null`；非法日期或不存在日期（如 `2024-02-30`）→ `400`。
+  - `range`：`time` 为区间**头一天** `YYYY-MM-DD`（同样归一为 UTC 零点），`range_end` 为区间**结束日** `YYYY-MM-DD` 且必须 ≥ `time`；缺 `range_end` 或倒挂 → `400`。**排序始终按 `time`（即区间头一天）**，不按结束日。
+  - `time_mode` 缺省 `exact`；非法值 → `400 time_mode must be one of exact, day, range`。
+- **`time_label`**（每种时间形态下都是**选填项**）：自定义时间词条，如「2019年春」「初三上学期期中考」，最长 50 字；空串或 `null` = 无词条。列表显示时：有 `time_label` 则显示词条；否则按形态显示——`exact` 显示 `time` 时间戳；`day` 显示 `YYYY-MM-DD`；`range` 显示 `起 ~ 止`。
+- **`sort_position`**（可选，迁移 0008/0009/0010）：插入位置——`0` = 置顶（列表最前）；正整数 `k` = 插到**第 `k` 条未定位新闻之后**；`null`/缺省 = 按 `time` 排序。**迁移 0010 起所有时间形态都可以带 `sort_position`**（不再依赖 `time_label`）；非整数 / 负数 → `400 sort_position must be a non-negative integer`。
+- 列表排序规则：未定位新闻按 `time DESC, id DESC` 排成基准序列，再按 `sort_position` 升序把定位新闻插入基准序列第 `sort_position` 条之后（`0` = 最前；超出末尾的落到列表最后）。同位置允许重复，按 `time DESC, id DESC` 依次插入。前端下拉「在第 k 条（时间）之后」的 `k` 与 `sort_position` 一一对应。
 - 未登录只能拿到 `public`；登录非 admin 为 `public + internal`；`admin` 不过滤。`total` 与列表用同一套过滤条件。
 - 失败：`400`｜`401`｜`403`（`read-only` 尝试写入）｜`500`。
 
@@ -1407,9 +1416,10 @@ SQL 变量，超出 SQLite 上限，整个列表接口挂掉。
 | admin（纪传详情） | ✅ 有 | ❌ **字段不存在** |
 | 未登录（讨论区） | ✅ 有 | ❌ **字段不存在** |
 
-### 21.3 用户名登录与时间词条（新增验收，58 条全绿）
+### 21.3 用户名登录与时间词条（新增验收，110 条全绿）
 
 > 自动化脚本：`scripts/verify-username-time-label.mjs`（Node，替代本机无 bash 的 verify-*.sh）。
+> 迁移 0010 起 `time_label` 在**所有时间形态**下都是选填项，`sort_position` 也可用于任何形态；新增 `time_mode`（`exact`/`day`/`range`）与 `range_end`。
 
 | 用例 | 结果 |
 |---|---|
@@ -1427,8 +1437,24 @@ SQL 变量，超出 SQLite 上限，整个列表接口挂掉。
 | 新闻：`time_label` 超 50 字 | ✅ `400` |
 | 新闻：`time_label` 全空格 | ✅ 视为 `null` |
 | 新闻：既无 `time` 也无 `time_label` | ✅ `400`（无排序键 → 拒） |
-| 新闻列表排序 | ✅ 仍严格按 `time DESC` |
+| 新闻列表排序（无定位时） | ✅ 仍严格按 `time DESC` |
+| 新闻：`sort_position=0` 创建 | ✅ `201`，排在列表最前（置顶） |
+| 新闻：任何时间形态都可带 `sort_position` | ✅ `201` / `200`（迁移 0010 起不再要求 `time_label`） |
+| 新闻：`sort_position` 为小数 / 非数字 / 负数 | ✅ `400` |
+| 新闻：`sort_position=1` 编辑 | ✅ `200`，插到第 1 条未定位新闻之后 |
+| 新闻：清 `time_label` 但保留 `sort_position` | ✅ `200`，`sort_position` 保留；不带 `sort_position` 保存时归 `null` |
+| 新闻：同位置两条 | ✅ 同位置都排在最前，内部按 `time DESC, id DESC` |
 | 新闻编辑：改词条 / 清词条 | ✅ `200`，`time_label` 相应更新 / 置空 |
+| 模糊时间：`time_mode=day` 创建 | ✅ `201`，`time` 归一为 `YYYY-MM-DDT00:00:00.000Z`，`range_end` 为 `null` |
+| 模糊时间：`time_mode=range` 创建 | ✅ `201`，`time` = 区间头一天，`range_end` 保存结束日 |
+| 模糊时间：排序按区间头一天 | ✅ 头一天更晚的单天新闻排在区间之前 |
+| 模糊时间：`range` 缺 `range_end` / 结束早于开始 | ✅ `400` |
+| 模糊时间：`day` 的 `time` 不是 `YYYY-MM-DD` / 不存在日期 | ✅ `400` |
+| 模糊时间：`time_mode` 非法值 | ✅ `400` |
+| 模糊时间：`day` / `range` 都带 `time_label` | ✅ `201`，词条保存（选填项不分形态） |
+| 模糊时间：编辑改形态 `day → range` | ✅ `200`，`time_mode`/`range_end`/`time` 正确改写 |
+| 模糊时间：`range` 带 `sort_position=0` | ✅ `200`，列表最前 |
+| 模糊时间：列表返回 `time_mode` / `range_end` | ✅ 旧数据默认 `exact`，`range` 行返回 `range_end` |
 
 ### 21.4 前端
 

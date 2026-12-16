@@ -129,10 +129,14 @@ h2 { font-size: 19px; margin: 28px 0 12px; }
 
 .field { margin-bottom: 14px; }
 .field label { display: block; font-size: 14px; margin-bottom: 6px; color: var(--muted); }
+/* 时间区间的两个 date 输入框并排（「起 至 止」） */
+.range-inputs { display: flex; align-items: center; gap: 8px; }
+.range-inputs input { flex: 1 1 0; min-width: 0; }
 input[type='text'],
 input[type='email'],
 input[type='password'],
 input[type='datetime-local'],
+input[type='date'],
 textarea,
 select {
   width: 100%;

@@ -182,3 +182,85 @@ export function formatTime(iso) {
   const pad = (n) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
+
+/** 按 UTC 日期展示「YYYY-MM-DD」（day/range 模式的 time 是 UTC 零点，必须用 UTC 取日期）。 */
+export function formatDay(iso) {
+  const ms = Date.parse(text(iso))
+  if (Number.isNaN(ms)) return text(iso)
+  return new Date(ms).toISOString().slice(0, 10)
+}
+
+/**
+ * 新闻条的「时间标签」：有自定义词条就显示词条，否则按时间形态展示
+ *   exact → 本地时间戳；day → 'YYYY-MM-DD'；range → 'YYYY-MM-DD ~ YYYY-MM-DD'
+ * 与后端 toNews 的字段一一对应（契约 §4.2）。
+ *
+ * @param {{time?:string, time_mode?:string, range_end?:string|null, time_label?:string|null}} n
+ */
+export function newsTimeText(n) {
+  if (n.time_label) return n.time_label
+  if (n.time_mode === 'day') return formatDay(n.time)
+  if (n.time_mode === 'range') {
+    const start = formatDay(n.time)
+    const end = n.range_end ? formatDay(n.range_end) : ''
+    return end && end !== start ? `${start} ~ ${end}` : start
+  }
+  return formatTime(n.time)
+}
+
+// ---------------------------------------------------------------------------
+// 新闻时间形态（契约 §4.2，迁移 0010）—— home.js / news.js 共用
+// ---------------------------------------------------------------------------
+// 三种形态（time_mode）：
+//   exact —— 精确时间：datetime-local，按时间戳排序
+//   day   —— 精确到天：date，服务端把 time 归一为当天 00:00:00 UTC
+//   range —— 时间区间：两个 date（起止），**以区间头一天排序**，range_end 仅用于展示
+// 每种形态下都可以再填一个「时间词条」（time_label）作为显示文本（选填）。
+
+export const TIME_MODE_OPTIONS = Object.freeze([
+  { value: 'exact', label: '精确时间' },
+  { value: 'day', label: '精确到天' },
+  { value: 'range', label: '时间区间' },
+])
+
+/** 推断一条已有新闻的时间形态（旧数据没有 time_mode 字段 → exact）。 */
+export function newsTimeMode(n) {
+  return n?.time_mode === 'day' || n?.time_mode === 'range' ? n.time_mode : 'exact'
+}
+
+/** ISO → date 输入框要的 'YYYY-MM-DD'（UTC 日期，供 day/range 用）。 */
+export function toDateInput(iso) {
+  const ms = Date.parse(String(iso ?? ''))
+  if (Number.isNaN(ms)) return ''
+  return new Date(ms).toISOString().slice(0, 10)
+}
+
+/** 本地时区的「今天」'YYYY-MM-DD'。 */
+export function todayDate() {
+  const now = new Date()
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+}
+
+/** 本地时区的「现在」datetime-local 值 'YYYY-MM-DDTHH:MM'。 */
+export function nowDatetimeLocal() {
+  const now = new Date()
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`
+}
+
+/**
+ * 时间形态选择器（time_mode 下拉）。供发布/编辑表单共用。
+ *
+ * @param {string} [selected] 当前形态（缺省 exact）
+ * @returns {HTMLSelectElement}
+ */
+export function timeModeSelect(selected = 'exact') {
+  return el(
+    'select',
+    {},
+    TIME_MODE_OPTIONS.map((o) =>
+      el('option', { value: o.value, text: o.label, selected: o.value === selected }),
+    ),
+  )
+}
