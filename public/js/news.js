@@ -19,6 +19,7 @@ const listHost = document.getElementById('news-list')
 
 const CONTENT_MAX = 5000
 const LOCATION_MAX = 200
+const TIME_LABEL_MAX = 50
 
 /** ISO 字符串 → datetime-local 输入框要的 'YYYY-MM-DDTHH:MM'（本地时区）。 */
 function toDatetimeLocal(iso) {
@@ -31,8 +32,10 @@ function toDatetimeLocal(iso) {
 
 /** 只读视图的头部（时间 / 地点 / 可见性 / 作者）。 */
 function buildHead(n, user, { onEdit, onDelete }) {
+  // 有自定义时间词条就显示词条（「2019年春」「初三上学期期中考」），
+  // 没有才显示精确时间戳 —— 词条才是作者想让人看到的那部分。
   const head = el('div', { class: 'item-head' }, [
-    el('strong', { text: formatTime(n.time) }),
+    el('strong', { text: n.time_label ? n.time_label : formatTime(n.time) }),
   ])
   if (n.location) head.append(el('span', { text: '·' }), el('span', { text: n.location }))
   head.append(
@@ -68,11 +71,45 @@ function buildHead(n, user, { onEdit, onDelete }) {
 
 /** 可编辑表单：时间 / 地点 / 内容 / 可见性。新建与编辑共用。 */
 function buildForm({ initial, submitText, onSubmit, onCancel }) {
+  // 时间有两种形态（契约 §4.2）：
+  //   - 精确时间：datetime-local，排序键也是它。
+  //   - 自定义词条：自由文字（如「2019年春」），排序退化为录入时间。
+  // 表单顶部用下拉二选一，选中哪种就只显示对应的输入框。
+  const hasLabel = Boolean(initial.time_label)
+  const modeSelect = el(
+    'select',
+    {},
+    [
+      el('option', { value: 'exact', text: '精确时间', selected: !hasLabel }),
+      el('option', { value: 'label', text: '自定义词条', selected: hasLabel }),
+    ],
+  )
+
   const timeInput = el('input', {
     type: 'datetime-local',
     value: toDatetimeLocal(initial.time ?? new Date().toISOString()),
-    required: 'required',
   })
+  const labelInput = el('input', {
+    type: 'text',
+    maxlength: String(TIME_LABEL_MAX),
+    placeholder: '如：2019年春 / 初三上学期期中考',
+    value: initial.time_label ?? '',
+  })
+
+  const exactField = el('div', { class: 'field' }, [el('label', { text: '时间' }), timeInput])
+  const labelField = el('div', { class: 'field' }, [
+    el('label', { text: '时间词条' }),
+    labelInput,
+    el('span', { class: 'muted small', text: ' 词条最长 50 字；排序按录入时间' }),
+  ])
+
+  const applyMode = () => {
+    const useLabel = modeSelect.value === 'label'
+    exactField.hidden = useLabel
+    labelField.hidden = !useLabel
+  }
+  modeSelect.addEventListener('change', applyMode)
+
   const locationInput = el('input', {
     type: 'text',
     maxlength: String(LOCATION_MAX),
@@ -112,7 +149,9 @@ function buildForm({ initial, submitText, onSubmit, onCancel }) {
   })
 
   const form = el('form', { class: 'card news-form' }, [
-    el('div', { class: 'field' }, [el('label', { text: '时间' }), timeInput]),
+    el('div', { class: 'field' }, [el('label', { text: '时间方式' }), modeSelect]),
+    exactField,
+    labelField,
     el('div', { class: 'field' }, [el('label', { text: '地点' }), locationInput]),
     el('div', { class: 'field' }, [
       el('label', { text: '可见性' }),
@@ -124,15 +163,30 @@ function buildForm({ initial, submitText, onSubmit, onCancel }) {
     el('div', { class: 'actions' }, [submitBtn, cancelBtn]),
   ])
 
+  applyMode()
+
   form.addEventListener('submit', async (e) => {
     e.preventDefault()
     errorBox.textContent = ''
 
+    const useLabel = modeSelect.value === 'label'
+    const timeLabel = labelInput.value.trim()
     const rawTime = timeInput.value
-    if (!rawTime) {
+
+    if (useLabel) {
+      if (!timeLabel) {
+        errorBox.textContent = '请输入时间词条'
+        return
+      }
+      if (timeLabel.length > TIME_LABEL_MAX) {
+        errorBox.textContent = `时间词条最长 ${TIME_LABEL_MAX} 字`
+        return
+      }
+    } else if (!rawTime) {
       errorBox.textContent = '请选择时间'
       return
     }
+
     const content = contentInput.value.trim()
     if (!content) {
       errorBox.textContent = '内容不能为空'
@@ -143,8 +197,11 @@ function buildForm({ initial, submitText, onSubmit, onCancel }) {
     submitBtn.textContent = '保存中…'
     try {
       await onSubmit({
-        // datetime-local 给的是本地时间字符串，转成 ISO 交由服务端归一化
-        time: new Date(rawTime).toISOString(),
+        // 精确时间：datetime-local 给的是本地时间字符串，转成 ISO 交由服务端归一化。
+        // 自定义词条：time 留空由服务端用录入时间兜底，time_label 存词条。
+        ...(useLabel
+          ? { time_label: timeLabel }
+          : { time: new Date(rawTime).toISOString(), time_label: null }),
         location: locationInput.value.trim(),
         content,
         visibility: visSelect.value,

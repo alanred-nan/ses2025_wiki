@@ -41,10 +41,10 @@ req() { # req <method> <path> <token> <body>
 }
 
 signup() { curl -s -m 10 -o /dev/null -w '%{http_code}' -X POST "$BASE/api/signup" \
-  -H 'content-type: application/json' -d "{\"email\":\"$1\",\"password\":\"pass12345\"}"; }
+  -H 'content-type: application/json' -d "{\"username\":\"$1\",\"password\":\"pass12345\"}"; }
 
 login() { curl -s -m 10 -X POST "$BASE/api/login" -H 'content-type: application/json' \
-  -d "{\"email\":\"$1\",\"password\":\"pass12345\"}" | jget .token; }
+  -d "{\"username\":\"$1\",\"password\":\"pass12345\"}" | jget .token; }
 
 me_id() { curl -s -m 10 "$BASE/api/me" -H "authorization: Bearer $1" | jget .user.id; }
 
@@ -59,29 +59,29 @@ echo "=== W7 反馈闭环验收（契约 §4.6）==="
 # 准备三个身份：read-only / co-creator / admin
 # ---------------------------------------------------------------------------
 TAG=$$
-RO_EMAIL="fb-ro-$TAG@test.local"
-CO_EMAIL="fb-co-$TAG@test.local"
-signup "$RO_EMAIL" >/dev/null
-signup "$CO_EMAIL" >/dev/null
+RO_USERNAME="fb-ro-$TAG"
+CO_USERNAME="fb-co-$TAG"
+signup "$RO_USERNAME" >/dev/null
+signup "$CO_USERNAME" >/dev/null
 
-ADMIN_EMAIL="${SEED_ADMIN_EMAIL:-admin@test.local}"
+ADMIN_USERNAME="${SEED_ADMIN_USERNAME:-admin}"
 ADMIN_PASS="${SEED_ADMIN_PASSWORD:-adminpass123}"
 TADM=$(curl -s -m 10 -X POST "$BASE/api/login" -H 'content-type: application/json' \
-  -d "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"$ADMIN_PASS\"}" | jget .token)
+  -d "{\"username\":\"$ADMIN_USERNAME\",\"password\":\"$ADMIN_PASS\"}" | jget .token)
 if [ -z "$TADM" ]; then
   echo "❌ admin 登录失败，请确认 .dev.vars 的 SEED_ADMIN_* 与库里一致（先跑 npm run db:seed-admin）"
   exit 1
 fi
 
-TRO=$(login "$RO_EMAIL")
-TCO=$(login "$CO_EMAIL")
+TRO=$(login "$RO_USERNAME")
+TCO=$(login "$CO_USERNAME")
 RO_ID=$(me_id "$TRO")
 CO_ID=$(me_id "$TCO")
 
 # 提升 CO 为 co-creator，并用新 token（role 变更后的快照已过时）
 curl -s -m 10 -o /dev/null -X PATCH "$BASE/api/admin/users/$CO_ID/role" \
   -H "authorization: Bearer $TADM" -H 'content-type: application/json' -d '{"role":"co-creator"}'
-TCO=$(login "$CO_EMAIL")
+TCO=$(login "$CO_USERNAME")
 
 echo
 echo "--- 1. 提交侧（POST /api/feedback）---"
@@ -90,7 +90,7 @@ check "read-only 提交 → 403"    "$(req POST /api/feedback "$TRO" '{"content"
 check "co-creator 提交 → 201"   "$(req POST /api/feedback "$TCO" '{"content":"请给新闻页加分页"}')" 201
 FB_ID=$(jget .feedback.id < "$BODY")
 check "返回 status=open"        "$(jget .feedback.status < "$BODY")" open
-check "返回 author_email 正确"  "$(jget .feedback.author_email < "$BODY")" "$CO_EMAIL"
+check "返回 author_username 正确"  "$(jget .feedback.author_username < "$BODY")" "$CO_USERNAME"
 check "返回 resolved_at 为 null" "$(jget .feedback.resolved_at < "$BODY")" ""
 
 check "admin 也能提交 → 201"    "$(req POST /api/feedback "$TADM" '{"content":"admin 自己提一条"}')" 201

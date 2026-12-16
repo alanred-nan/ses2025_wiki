@@ -35,9 +35,9 @@ req() { local m=$1 p=$2 t=${3:-} b=${4:-}
   fi
 }
 signup() { curl -s -m 10 -o /dev/null -X POST "$BASE/api/signup" \
-  -H 'content-type: application/json' -d "{\"email\":\"$1\",\"password\":\"pass12345\"}"; }
+  -H 'content-type: application/json' -d "{\"username\":\"$1\",\"password\":\"pass12345\"}"; }
 login() { curl -s -m 10 -X POST "$BASE/api/login" -H 'content-type: application/json' \
-  -d "{\"email\":\"$1\",\"password\":\"pass12345\"}" | jget .token; }
+  -d "{\"username\":\"$1\",\"password\":\"pass12345\"}" | jget .token; }
 me_id() { curl -s -m 10 "$BASE/api/me" -H "authorization: Bearer $1" | jget .user.id; }
 
 # 从列表里取某条新闻
@@ -66,24 +66,24 @@ rev_content() { # rev_content <content_id> —— 最新一条快照的内容
 echo "=== 新闻编辑验收（契约 §4.2）==="
 
 TAG=$$
-A_EMAIL="ne-a-$TAG@test.local"
-B_EMAIL="ne-b-$TAG@test.local"
-signup "$A_EMAIL"; signup "$B_EMAIL"
+A_USERNAME="ne-a-$TAG"
+B_USERNAME="ne-b-$TAG"
+signup "$A_USERNAME"; signup "$B_USERNAME"
 
-ADMIN_EMAIL="${SEED_ADMIN_EMAIL:-admin@test.local}"
+ADMIN_USERNAME="${SEED_ADMIN_USERNAME:-admin}"
 ADMIN_PASS="${SEED_ADMIN_PASSWORD:-adminpass123}"
-ADMIN_EMAIL=${ADMIN_EMAIL:-admin@test.local}; ADMIN_PASS=${ADMIN_PASS:-adminpass123}
+ADMIN_USERNAME=${ADMIN_USERNAME:-admin}; ADMIN_PASS=${ADMIN_PASS:-adminpass123}
 TADM=$(curl -s -m 10 -X POST "$BASE/api/login" -H 'content-type: application/json' \
-  -d "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"$ADMIN_PASS\"}" | jget .token)
+  -d "{\"username\":\"$ADMIN_USERNAME\",\"password\":\"$ADMIN_PASS\"}" | jget .token)
 [ -n "$TADM" ] || { echo "❌ admin 登录失败"; exit 1; }
 
-A_ID=$(me_id "$(login "$A_EMAIL")")
-B_ID=$(me_id "$(login "$B_EMAIL")")
-for e in "$A_EMAIL" "$B_EMAIL"; do :; done
+A_ID=$(me_id "$(login "$A_USERNAME")")
+B_ID=$(me_id "$(login "$B_USERNAME")")
+for e in "$A_USERNAME" "$B_USERNAME"; do :; done
 # 两人都提成 co-creator
 curl -s -m 10 -o /dev/null -X PATCH "$BASE/api/admin/users/$A_ID/role" -H "authorization: Bearer $TADM" -H 'content-type: application/json' -d '{"role":"co-creator"}'
 curl -s -m 10 -o /dev/null -X PATCH "$BASE/api/admin/users/$B_ID/role" -H "authorization: Bearer $TADM" -H 'content-type: application/json' -d '{"role":"co-creator"}'
-TA=$(login "$A_EMAIL"); TB=$(login "$B_EMAIL")
+TA=$(login "$A_USERNAME"); TB=$(login "$B_USERNAME")
 
 # A 发一条
 check "A 发新闻 → 201" "$(req POST /api/news "$TA" '{"time":"2025-06-01T10:00:00Z","location":"教室","content":"原始内容"}')" 201
@@ -100,8 +100,8 @@ check "本人(A)编辑 → 200"     "$(req PUT "/api/news/$NEWS" "$TA" '{"time":
 check "admin 编辑 → 200"      "$(req PUT "/api/news/$NEWS" "$TADM" '{"time":"2025-06-03T10:00:00Z","content":"PREV-CONTENT"}')" 200
 
 # read-only 用户
-RO_EMAIL="ne-ro-$TAG@test.local"; signup "$RO_EMAIL"
-TRO=$(login "$RO_EMAIL")
+RO_USERNAME="ne-ro-$TAG"; signup "$RO_USERNAME"
+TRO=$(login "$RO_USERNAME")
 check "read-only 编辑 → 403"  "$(req PUT "/api/news/$NEWS" "$TRO" '{"time":"2025-06-02T10:00:00Z","content":"x"}')" 403
 
 echo

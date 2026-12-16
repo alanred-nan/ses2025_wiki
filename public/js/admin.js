@@ -156,7 +156,7 @@ function renderUserRow(u) {
       })
       currentRole = data.user?.role ?? nextRole
       select.value = currentRole
-      toast(`已把 ${u.email} 设为${roleLabel(currentRole)}`)
+      toast(`已把 ${u.username} 设为${roleLabel(currentRole)}`)
 
       // 改的是自己：本地 token 里的 role 已过时，必须重新登录才能看到新权限。
       // 不主动登出（可能只是把自己提成 admin，登出反而打断操作），但要说清楚。
@@ -182,7 +182,7 @@ function renderUserRow(u) {
 
   return el('article', { class: 'item user-row' }, [
     el('div', { class: 'item-head' }, [
-      el('span', { class: 'item-title', text: u.email }),
+      el('span', { class: 'item-title', text: u.username }),
       isSelf ? el('span', { class: 'tag tag-public', text: '你' }) : null,
       el('span', { class: 'muted small', text: `#${u.id}` }),
       el('span', { class: 'muted small', text: formatTime(u.created_at) }),
@@ -360,7 +360,7 @@ async function renderHidePanel(meta, row, currentHidden, panel, btn) {
     list.append(
       el('label', { class: 'hide-user' }, [
         box,
-        el('span', { text: `${u.email}（${roleLabel(u.role)}）` }),
+        el('span', { text: `${u.username}（${roleLabel(u.role)}）` }),
       ]),
     )
   }

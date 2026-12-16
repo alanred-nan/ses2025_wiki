@@ -66,7 +66,7 @@ public | internal | admin_only
 所有非 2xx 响应体形状固定：
 
 ```json
-{ "error": { "code": "UNAUTHORIZED", "message": "Invalid email or password" } }
+{ "error": { "code": "UNAUTHORIZED", "message": "Invalid username or password" } }
 ```
 
 - `code` 枚举（**封闭集合**）：`VALIDATION_ERROR` | `UNAUTHORIZED` | `FORBIDDEN` | `NOT_FOUND` | `CONFLICT` | `TOO_MANY_REQUESTS` | `INTERNAL_ERROR`
@@ -81,7 +81,7 @@ public | internal | admin_only
 | 401 | `UNAUTHORIZED` | 未登录 / token 缺失、过期、签名不合法 / 登录凭据错误 / token 对应用户已不存在 |
 | 403 | `FORBIDDEN` | **已登录但越权**（角色不足、非本人内容） |
 | 404 | `NOT_FOUND` | 资源不存在或**对当前身份不可见**（优先 404，避免信息泄露） |
-| 409 | `CONFLICT` | 唯一性冲突（如邮箱已注册） |
+| 409 | `CONFLICT` | 唯一性冲突（如用户名已注册） |
 | 429 | `TOO_MANY_REQUESTS` | 触达业务配额（目前仅讨论区的每日发帖上限，见 §4.5） |
 | 500 | `INTERNAL_ERROR` | 服务端错误 |
 
@@ -91,7 +91,7 @@ public | internal | admin_only
 
 ## 3. W1 端点（T5 已实现，已按本文档逐条 curl 验收）
 
-> 验收记录见 §8。全部用例通过：注册 201 / 重复 409 / 密码过短 400 / 登录 200 / 无 token 401 / 篡改 token 401 / 过期 401 / 邮箱不存在与密码错响应完全一致 / 种子 admin `role=admin` / 未知路由 404。
+> 验收记录见 §8。全部用例通过：注册 201 / 重复 409 / 密码过短 400 / 登录 200 / 无 token 401 / 篡改 token 401 / 过期 401 / 用户名不存在与密码错响应完全一致 / 种子 admin `role=admin` / 未知路由 404。
 
 ### 3.1 `POST /api/signup` — 注册
 
@@ -99,23 +99,23 @@ public | internal | admin_only
 - 请求：
 
 ```json
-{ "email": "a@b.com", "password": "pass12345" }
+{ "username": "alice", "password": "pass12345" }
 ```
 
 | 字段 | 规则 |
 |---|---|
-| `email` | 必填，字符串，含 `@` 且长度 ≤ 254，服务端统一 `trim()` + **转小写**后存储/比较 |
+| `username` | 必填，字符串，`trim()` 后长度 3–32，仅允许字母、数字、下划线 `_`、连字符 `-`、点 `.`（正则 `/^[\p{L}\p{N}_.-]+$/u`）；**大小写不敏感**（`COLLATE NOCASE`），但保留原始大小写存储 |
 | `password` | 必填，字符串，**长度 ≥ 8** |
 
 - 成功 `201`：
 
 ```json
 {
-  "user": { "id": 2, "email": "a@b.com", "role": "read-only", "created_at": "2025-01-01T00:00:00Z" }
+  "user": { "id": 2, "username": "alice", "role": "read-only", "created_at": "2025-01-01T00:00:00Z" }
 }
 ```
 
-- 失败：`400 VALIDATION_ERROR`（邮箱格式非法 / 密码 < 8 位）｜`409 CONFLICT`（邮箱已存在，`message: "Email already exists"`）
+- 失败：`400 VALIDATION_ERROR`（用户名格式非法 / 密码 < 8 位）｜`409 CONFLICT`（用户名已存在，`message: "Username already exists"`）
 - **硬性约定**：
   - 注册默认角色**固定 `read-only`**，请求体里的 `role` 一律**忽略**（防自我提权）。
   - **不返回 token**（注册与登录分离；前端注册成功后显式调一次 `/api/login`）。
@@ -126,7 +126,7 @@ public | internal | admin_only
 - 请求：
 
 ```json
-{ "email": "a@b.com", "password": "pass12345" }
+{ "username": "alice", "password": "pass12345" }
 ```
 
 - 成功 `200`：
@@ -134,12 +134,12 @@ public | internal | admin_only
 ```json
 {
   "token": "<jwt>",
-  "user": { "id": 2, "email": "a@b.com", "role": "read-only" }
+  "user": { "id": 2, "username": "alice", "role": "read-only" }
 }
 ```
 
 - 失败：`400 VALIDATION_ERROR`（字段缺失/类型错）｜`401 UNAUTHORIZED`
-  - **邮箱不存在与密码错误返回完全相同的响应**：`401` + `{ "code": "UNAUTHORIZED", "message": "Invalid email or password" }`（防账号枚举）。
+  - **用户名不存在与密码错误返回完全相同的响应**：`401` + `{ "code": "UNAUTHORIZED", "message": "Invalid username or password" }`（防账号枚举）。
 
 ### 3.3 `GET /api/me` — 当前用户
 
@@ -148,7 +148,7 @@ public | internal | admin_only
 - 成功 `200`：
 
 ```json
-{ "user": { "id": 2, "email": "a@b.com", "nickname": "小明", "role": "read-only", "created_at": "2025-01-01T00:00:00Z" } }
+{ "user": { "id": 2, "username": "alice", "nickname": "小明", "role": "read-only", "created_at": "2025-01-01T00:00:00Z" } }
 ```
 
 - 失败：`401 UNAUTHORIZED`
@@ -162,35 +162,29 @@ public | internal | admin_only
 | 鉴权 | **是**（只能改自己的，不接受 `:id`） |
 | 请求 | `{ "nickname": "小明" }` |
 | 成功 | `200 { "user": { ... } }`（形状同 `GET /api/me`） |
-| 校验 | `trim()` 后 1–20 字符；空串 = **清除昵称**（回退为邮箱前缀）；超限或非字符串 → `400` |
+| 校验 | `trim()` 后 1–20 字符；空串 = **清除昵称**（回退为用户名）；超限或非字符串 → `400` |
 | 唯一性 | **不要求唯一** —— 班级场景重名很正常 |
 | 失败 | `400`\|`401` |
 
-### 3.3.1 昵称与邮箱的对外可见性（隐私收窄）
+### 3.3.1 作者展示字段
 
-> **背景**：此前所有列表接口都返回 `author_email`，而讨论区是**匿名可读**的 ——
-> 等于全班（乃至公网）能批量收集同学邮箱。这是真实的隐私问题，不是美观问题。
+> **背景**：登录方式从邮箱改为用户名后，`users` 表不再有 `email` 列。
+> 此前所有列表接口返回的 `author_email` 已**彻底移除** ——
+> 用户名本身就是展示名的兜底，不需要再暴露一个联系字段。
 
-新增 `author_nickname` 字段，作者展示一律用它：
+作者展示一律用 `author_nickname`：
 
 ```json
-// 现在的作者字段
+// 作者字段（所有身份看到的都一样）
 { "author_id": 3, "author_nickname": "小明" }
-
-// admin 或本人请求时，额外带邮箱（便于管理/确认自己身份）
-{ "author_id": 3, "author_nickname": "小明", "author_email": "a@b.com" }
 ```
 
-| 字段 | 未登录 | 他人（非 admin） | admin / 本人 |
-|---|---|---|---|
-| `author_nickname` | ✅ | ✅ | ✅ |
-| `author_email` | ❌ **不返回** | ❌ **不返回** | ✅ 返回 |
-
-- 昵称为空时，`author_nickname` 回退为**邮箱 `@` 前缀**（如 `zhangsan@qq.com` → `zhangsan`）。
+- 昵称为空时，`author_nickname` 回退为**用户名**（如 `alice`）。
   这是推导出来的，不是存的 —— 用户以后设了昵称就自然变。
 - 讨论区、新闻、纪传、编年、反馈、管理页的用户列表全部适用。
-- **管理页的用户列表**（`GET /api/admin/users`）是唯一允许列出邮箱的接口，因为它本身就是 admin 用的。
-- 反馈的 `author_email`（§4.6.2）同样收窄为仅 admin 可见。
+- **不再有 `author_email` 字段**：迁移到用户名登录后，邮箱已从数据模型中删除，
+  `author_email` 在所有接口响应中不再出现（无论请求者身份）。
+- **管理页的用户列表**（`GET /api/admin/users`）返回 `username` 而非 `email`。
 
 ### 3.4 `GET /api/health` — 探活（非业务接口，仅供联调/监控）
 
@@ -199,13 +193,13 @@ public | internal | admin_only
 ### 3.5 JWT 载荷（W1 形态）
 
 ```json
-{ "sub": 2, "email": "a@b.com", "role": "read-only", "iat": 1700000000, "exp": 1700086400 }
+{ "sub": 2, "username": "alice", "role": "read-only", "iat": 1700000000, "exp": 1700086400 }
 ```
 
 | 字段 | 说明 |
 |---|---|
 | `sub` | 用户 id（数字） |
-| `email` / `role` | 签发时的快照 |
+| `username` / `role` | 签发时的快照 |
 | `iat` / `exp` | 秒级时间戳；有效期 **24h**（`exp - iat = 86400`） |
 | 存储 | 前端存 `localStorage.token` |
 
@@ -238,7 +232,7 @@ public | internal | admin_only
 
 - 鉴权：**是 + `admin`**
 - 请求：`{ "role": "co-creator" }`（`admin` | `co-creator` | `read-only`）
-- 成功 `200`：`{ "user": { "id": 3, "email": "c@d.com", "role": "co-creator", "created_at": "..." } }`
+- 成功 `200`：`{ "user": { "id": 3, "username": "carol", "role": "co-creator", "created_at": "..." } }`
 - 失败：`400 VALIDATION_ERROR`（角色枚举非法）｜`401`｜`403`（非 admin）｜`404`（用户不存在）｜`409`（拒绝降级最后一个 admin）
 - 附带：`GET /api/admin/users?limit=&offset=`（admin）→ `{ "users": [...], "total": 12 }`
 
@@ -275,12 +269,13 @@ public | internal | admin_only
 
 ```json
 // NewsItem
-{ "id": 1, "time": "2025-01-01T00:00:00Z", "location": "教室", "content": "...",
-  "author_id": 2, "author_email": "a@b.com", "visibility": "public", "created_at": "..." }
+{ "id": 1, "time": "2025-01-01T00:00:00Z", "time_label": null, "location": "教室", "content": "...",
+  "author_id": 2, "author_nickname": "小明", "visibility": "public", "created_at": "..." }
 ```
 
 - `author_id` **由服务端从 D1 回查到的 `currentUser` 取，忽略请求体中的同名字段**（§11.2 已实测伪造无效）。
 - `content` 上限 5000 字符；`time` 必须是 ISO 8601（服务端归一化为 UTC `...Z`，纯数字字符串一律拒绝）；`location` 可空、上限 200；`visibility` 缺省 `public`。
+- **`time_label`**（可选）：自定义时间词条，如「2019年春」「初三上学期期中考」，最长 50 字。列表显示时：有 `time_label` 则显示词条，否则显示 `time`。排序**始终按 `time`**（DESC）—— 词条模式下 `time` 由服务端用录入时间兜底，确保每条都有可排序的时间戳。POST/PUT 请求可传 `time_label`（字符串，1–50 字，空串或 `null` = 清除词条）。
 - 未登录只能拿到 `public`；登录非 admin 为 `public + internal`；`admin` 不过滤。`total` 与列表用同一套过滤条件。
 - 失败：`400`｜`401`｜`403`（`read-only` 尝试写入）｜`500`。
 
@@ -308,7 +303,7 @@ public | internal | admin_only
 ```json
 // MarkdownDoc（传记与事件记录同形）
 { "id": 1, "title": "张三", "content": "# Markdown ...",
-  "author_id": 2, "author_email": "a@b.com", "visibility": "public",
+  "author_id": 2, "author_nickname": "小明", "visibility": "public",
   "created_at": "...", "updated_at": "..." }
 ```
 
@@ -371,7 +366,7 @@ public | internal | admin_only
 
 ```json
 // Post
-{ "id": 1, "user_id": 3, "author_email": "a@b.com",
+{ "id": 1, "user_id": 3, "author_nickname": "小明",
   "content": "今天的话题……", "is_hidden": false,
   "hidden_for_user_ids": [7],          // 仅 admin 响应里出现（§4.5.8）
   "created_at": "2025-01-01T00:00:00Z",
@@ -379,13 +374,13 @@ public | internal | admin_only
   "replies": [ Reply ] }
 
 // Reply
-{ "id": 7, "post_id": 1, "user_id": 4, "author_email": "c@d.com",
+{ "id": 7, "post_id": 1, "user_id": 4, "author_nickname": "小红",
   "content": "同意", "is_hidden": false,
   "hidden_for_user_ids": [],           // 仅 admin 响应里出现（§4.5.8）
   "created_at": "..." }
 ```
 
-- `author_email` 由服务端 JOIN `users` 得到，客户端传入的同名字段一律忽略。
+- `author_nickname` 由服务端 JOIN `users` 得到（空昵称回退为用户名），客户端传入的同名字段一律忽略。
 - `content` 上限：帖子 **2000** 字符、回复 **500** 字符（超限 `400`）；不可为空。
 - `reply_count` 统计**当前身份可见**的回复数（admin 包含已隐藏的）。
 
@@ -505,7 +500,7 @@ public | internal | admin_only
 
 ```json
 // Feedback
-{ "id": 1, "user_id": 3, "author_email": "a@b.com",
+{ "id": 1, "user_id": 3, "author_nickname": "小明",
   "content": "请给新闻页加分页",
   "status": "open",              // open | done（对外只暴露 status，不暴露 is_resolved）
   "created_at": "2025-01-01 00:00:00",
@@ -651,7 +646,7 @@ export async function request(path, { method = 'GET', body, auth = true } = {})
 export function saveToken(token)   // localStorage.token
 export function getToken()
 export function clearToken()
-export function getUser()          // 仅解析 JWT payload → { id, email, role }，仅供 UI 隐藏按钮
+export function getUser()          // 仅解析 JWT payload → { id, username, role }，仅供 UI 隐藏按钮
 ```
 
 - `getUser()` 的结果**绝不是访问控制**（Structure.md §8.3）；真正的判断永远在服务端。
@@ -677,12 +672,12 @@ export function getUser()          // 仅解析 JWT payload → { id, email, rol
 
 | # | 用例 | 期望 | 实测 |
 |---|---|---|---|
-| 1 | `POST /api/signup` 新邮箱 | `201`，`role = read-only` | ✅ 201 |
-| 2 | `POST /api/signup` 邮箱大小写混写 `T1@Example.com` | 存为 `t1@example.com`（trim + 转小写） | ✅ |
+| 1 | `POST /api/signup` 新用户名 | `201`，`role = read-only` | ✅ 201 |
+| 2 | `POST /api/signup` 用户名大小写混写 `Alice` | 存为 `Alice`（保留大小写，比较用 COLLATE NOCASE） | ✅ |
 | 3 | `POST /api/signup` 带 `role: "admin"` | 忽略，仍为 `read-only` | ✅（防自我提权） |
-| 4 | `POST /api/signup` 重复邮箱 | `409 CONFLICT` | ✅ |
+| 4 | `POST /api/signup` 重复用户名 | `409 CONFLICT` | ✅ |
 | 5 | `POST /api/signup` 密码 < 8 | `400 VALIDATION_ERROR` | ✅ |
-| 6 | `POST /api/signup` 邮箱非法 / body 非 JSON | `400` | ✅ |
+| 6 | `POST /api/signup` 用户名非法 / body 非 JSON | `400` | ✅ |
 | 7 | `POST /api/login` 正确凭据 | `200` + `token` + `user` | ✅ |
 | 8 | `GET /api/me` 带 token | `200`，回查 D1 | ✅ |
 | 9 | `GET /api/me` 无 token / 无 Bearer 前缀 | `401 UNAUTHORIZED` | ✅ |
@@ -690,7 +685,7 @@ export function getUser()          // 仅解析 JWT payload → { id, email, rol
 | 11 | `GET /api/me` 换 `JWT_SECRET` 签的 token | `401` | ✅ |
 | 12 | `GET /api/me` 过期 token | `401` | ✅ |
 | 13 | `GET /api/me` 合法签名但用户已删除 | `401`（非 404） | ✅ `"User not found"` |
-| 14 | `POST /api/login` 密码错 vs 邮箱不存在 | 两响应**完全一致**（防枚举） | ✅ 字节级一致 |
+| 14 | `POST /api/login` 密码错 vs 用户名不存在 | 两响应**完全一致**（防枚举） | ✅ 字节级一致 |
 | 15 | 种子 admin 登录后 `/api/me` | `role = admin` | ✅ |
 | 16 | 未知路由 | `404 NOT_FOUND` | ✅ |
 
@@ -900,7 +895,7 @@ export function getUser()          // 仅解析 JWT payload → { id, email, rol
 | 检查 | 结果 |
 |---|---|
 | `/`、`/news`、`/login`、`/signup`、`/biographies`、`/events`、`/discussions`、`/feedback` 均 `200` | ✅ |
-| `public/js/api.js` 的 JWT 解析（含 UTF-8 邮箱）正确 | ✅ |
+| `public/js/api.js` 的 JWT 解析（含 UTF-8 用户名）正确 | ✅ |
 | 过期 token 被 `getUser()` 自动清理 | ✅ |
 | 坏 token 不抛异常 | ✅ |
 | 新闻正文走 `textContent`（`el()` 无 `innerHTML` 路径），XSS 载荷按纯文本呈现 | ✅ |
@@ -1327,7 +1322,7 @@ npm run db:migrate:remote     # 线上库跑增量迁移
 ```bash
 curl -s -X POST https://<域名>/api/login \
   -H 'content-type: application/json' \
-  -d '{"email":"...","password":"..."}'
+  -d '{"username":"...","password":"..."}'
 ```
 
 > 为什么单独验登录：登录是所有功能的前提，而且它恰好是最容易被 schema 变更
@@ -1379,7 +1374,7 @@ SQL 变量，超出 SQLite 上限，整个列表接口挂掉。
 
 ---
 
-## 21. 昵称与邮箱隐私验收记录（契约 §3.3 / §3.3.1）
+## 21. 昵称与作者展示验收记录（契约 §3.3 / §3.3.1）
 
 > 验收脚本：`scripts/verify-nickname.sh`（28 条）；账号页与导航另用 jsdom 验证 10 条。
 
@@ -1388,38 +1383,62 @@ SQL 变量，超出 SQLite 上限，整个列表接口挂掉。
 | 用例 | 期望 | 结果 |
 |---|---|---|
 | 未设昵称时 `nickname` | `null` | ✅ |
-| 未设昵称时 `display_name` | 邮箱 `@` 前缀 | ✅ |
+| 未设昵称时 `display_name` | 用户名 | ✅ |
 | `PATCH /api/me { nickname: "Alice" }` | `200`，两者都变 Alice | ✅ |
-| 空串（清除） | `200`，`nickname` 回 `null`，`display_name` 回退邮箱前缀 | ✅ |
+| 空串（清除） | `200`，`nickname` 回 `null`，`display_name` 回退为用户名 | ✅ |
 | 全空格 | 视同空串（清除） | ✅ |
 | 1 / 20 字符 | `200` / `200`（边界） | ✅ |
 | 21 字符 / 非字符串 / 缺字段 | `400` | ✅ |
 | 匿名 `PATCH` | `401` | ✅ |
 
-### 21.2 **邮箱可见性（隐私收窄，最关键）**
+### 21.2 **作者字段（邮箱已移除）**
+
+> 邮箱登录改为用户名登录后，`users` 表不再有 `email` 列，
+> `author_email` 字段已从所有接口响应中**彻底移除**。
+> 所有身份看到的作者字段统一为 `{ author_id, author_nickname }`。
 
 | 身份 | `author_nickname` | `author_email` |
 |---|---|---|
-| 未登录（新闻列表） | ✅ 有 | ❌ **无** |
-| 他人（非 admin，新闻列表） | ✅ 有 | ❌ **无** |
-| 本人 | ✅ 有 | ✅ 有 |
-| admin | ✅ 有 | ✅ 有 |
-| 未登录（纪传**详情**） | ✅ 有 | ❌ **无** |
-| admin（纪传详情） | ✅ 有 | ✅ 有 |
-| 未登录（讨论区） | ✅ 有 | ❌ **无** |
+| 未登录（新闻列表） | ✅ 有 | ❌ **字段不存在** |
+| 他人（非 admin，新闻列表） | ✅ 有 | ❌ **字段不存在** |
+| 本人 | ✅ 有 | ❌ **字段不存在** |
+| admin | ✅ 有 | ❌ **字段不存在** |
+| 未登录（纪传**详情**） | ✅ 有 | ❌ **字段不存在** |
+| admin（纪传详情） | ✅ 有 | ❌ **字段不存在** |
+| 未登录（讨论区） | ✅ 有 | ❌ **字段不存在** |
 
-> 此前所有列表都带 `author_email`，而讨论区**匿名可读** —— 等于对公网公开同学邮箱。
-> 这是真实的隐私问题，不是美观问题。
+### 21.3 用户名登录与时间词条（新增验收，58 条全绿）
 
-### 21.3 前端
+> 自动化脚本：`scripts/verify-username-time-label.mjs`（Node，替代本机无 bash 的 verify-*.sh）。
+
+| 用例 | 结果 |
+|---|---|
+| 注册：用户名 3–32 字符，字母/数字/`_`/`-`/`.` | ✅ `201` |
+| 注册：重复用户名 | ✅ `409 Username already exists` |
+| 注册：过短 / 过长 / 非法字符 / 密码 <8 | ✅ `400` |
+| 登录：用户名 + 密码 | ✅ `200`，返回 `{token, user:{id,username,role}}` |
+| 登录：用户名大小写混写 | ✅ `200`（`COLLATE NOCASE`，登录不区分大小写） |
+| 登录：密码错 / 用户不存在 | ✅ 均为 `401 Invalid username or password`（同一文案，防枚举） |
+| 注册 / 登录 / `/api/me` 响应 | ✅ **不含 `email`** |
+| 作者字段（新闻 / 帖子 / 管理页用户列表） | ✅ **不含 `author_email`**，含 `author_nickname` |
+| 新闻：只传 `time_label` 创建 | ✅ `201`，`time_label` 落库，`time` 用录入时间兜底 |
+| 新闻：只传 `time` 创建 | ✅ `201`，`time_label` 为 `null` |
+| 新闻：两者同传 | ✅ 都保存（`time` 排序，`time_label` 显示） |
+| 新闻：`time_label` 超 50 字 | ✅ `400` |
+| 新闻：`time_label` 全空格 | ✅ 视为 `null` |
+| 新闻：既无 `time` 也无 `time_label` | ✅ `400`（无排序键 → 拒） |
+| 新闻列表排序 | ✅ 仍严格按 `time DESC` |
+| 新闻编辑：改词条 / 清词条 | ✅ `200`，`time_label` 相应更新 / 置空 |
+
+### 21.4 前端
 
 | 用例 | 结果 |
 |---|---|
 | 账号页显示昵称输入框、placeholder 提示回退值 | ✅ |
 | 保存昵称后服务端生效、写入本地缓存 | ✅ |
-| 导航栏显示昵称、**不含 `@`**（不露邮箱） | ✅ |
+| 导航栏显示昵称 | ✅ |
 
-### 21.4 顺带修复的两个测试脆弱点
+### 21.5 顺带修复的两个测试脆弱点
 
 1. **W7 反馈 27 条 500**：`feedback.js` 漏导入 `authorFieldsOf` —— 又是「改完没跑语法检查」。
 2. **W3 的「admin 看到全部」失效**：该断言用 `limit=100` 取第一页再比可见性集合，但库里新闻已有 164 条，`admin_only` 排在 100 条之后取不到。

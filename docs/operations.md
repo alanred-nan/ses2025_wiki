@@ -82,6 +82,12 @@ npm run db:migrate:remote
 
 > 两者都不要重复跑错：`schema.sql` 全是 `IF NOT EXISTS`，重复执行**不会清数据**，但也不会帮你加新列；`migrations/` 下的文件由 wrangler 记录哪些已经跑过，重复执行会自动跳过。
 
+> ⚠️ **登录方式迁移（0006）是一次性、不可逆的结构变更**：
+> `users.email` 被 `users.username` 取代，旧用户名由邮箱 `@` 前缀推导。
+> 迁移前**务必**先 `npm run db:export` 备份；迁移后旧账号的登录标识变成推导出来的用户名
+> （大小写不敏感，重复的会追加 `_<id>`），请提前告知使用者。
+> 迁移 0007 只是给 `news_events` 加一列 `time_label`，无风险。
+
 ### 1.4 生产密钥
 
 ```bash
@@ -100,7 +106,7 @@ npx wrangler secret put JWT_EXPIRES_IN_SECONDS
 
 ```bash
 # 设置种子账号信息（仅本地执行时读取）
-export SEED_ADMIN_EMAIL="admin@example.com"
+export SEED_ADMIN_USERNAME="admin"
 export SEED_ADMIN_PASSWORD="一个强密码"
 
 # 生成 SQL 并直接对远程库执行
@@ -136,7 +142,7 @@ curl -s -o /dev/null -w '%{http_code}\n' https://history.alanredclx.top/
 # 4. 管理员能登录
 curl -s -X POST https://history.alanredclx.top/api/login \
   -H 'content-type: application/json' \
-  -d '{"email":"你的邮箱","password":"你的密码"}'
+  -d '{"username":"你的用户名","password":"你的密码"}'
 ```
 
 浏览器端再手工确认：控制台无红色报错、手机能正常浏览、登录后能发帖。
@@ -307,7 +313,7 @@ for f in src/*.js; do node --check "$f"; done
 ```bash
 npm run db:migrate:remote       # 补跑增量迁移
 curl -s -X POST https://<域名>/api/login -H 'content-type: application/json' \
-  -d '{"email":"...","password":"..."}'
+  -d '{"username":"...","password":"..."}'
 ```
 
 **预防**：任何碰 `schema.sql` / `migrations/` 的提交，部署后**第一件事就是验登录**。
@@ -394,9 +400,15 @@ npx wrangler dev --port 8791 &
 npm run verify:all
 ```
 
-当前基线：**386 条用例全绿**（schema 一致性 10 / W8 快照+token 24 / 内容定向隐藏 36 /
-新闻编辑 23 / 预览样式 15 / 昵称+邮箱隐私 28 / W7 反馈 45 / W7 可见性 43 /
-W3 29 / W4 35 / W6 定向隐藏 29 / W6 删除 27 / XSS 42）。
+当前基线：**416 条用例全绿**（schema 一致性 10 / W8 快照+token 24 / 内容定向隐藏 36 /
+新闻编辑 23 / 预览样式 15 / 昵称与作者字段 30 / 用户名登录 + 时间词条 58 /
+前端页面冒烟 23 / W7 反馈 45 / W7 可见性 43 / W3 29 / W4 35 / W6 定向隐藏 29 /
+W6 删除 27 / XSS 42 / 讨论区配额 UI 7）。
+
+> 本机若没有 bash，`scripts/verify-*.sh` 无法直接跑；此时至少跑三个 Node 套件：
+> `node scripts/verify-username-time-label.mjs`、
+> `node scripts/verify-frontend-pages.mjs`、
+> `node scripts/verify-quota-ui.mjs`（后者需 `SEED_ADMIN_USERNAME` / `SEED_ADMIN_PASSWORD` 指向本地种子账号）。
 
 单个套件：
 

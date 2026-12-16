@@ -27,7 +27,7 @@
 |---|---|---|
 | 前端托管 | Cloudflare Workers 静态资源（Assets 绑定） | 前端与 API 同一 Worker 域名，免 CORS |
 | 后端框架 | Cloudflare Workers + Hono | 轻量路由与中间件，适合极薄 API |
-| 登录 | userdo（Durable Objects）或自实现 JWT | 邮箱 + JWT；RBAC 需在 JWT 或用户表中携带 `role` |
+| 登录 | userdo（Durable Objects）或自实现 JWT | 用户名 + JWT；RBAC 需在 JWT 或用户表中携带 `role` |
 | 数据库 | Cloudflare D1 | Serverless SQLite |
 | Markdown 编辑器 | EasyMDE 或 Toast UI Editor | 前端编辑与渲染 |
 | Markdown 解析 | marked.js（或编辑器内置） | 输出 HTML 前必须净化 |
@@ -83,7 +83,7 @@
 ```sql
 CREATE TABLE users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  email TEXT UNIQUE NOT NULL,
+  username TEXT NOT NULL COLLATE NOCASE, -- 3~32 字符，登录标识
   password_hash TEXT NOT NULL,
   role TEXT NOT NULL DEFAULT 'read-only', -- 'admin' | 'co-creator' | 'read-only'
   created_at TEXT DEFAULT (datetime('now'))
@@ -107,7 +107,7 @@ ALTER TABLE biographies ADD COLUMN visibility TEXT DEFAULT 'public';
 
 | 表 | 用途 | 关键字段 |
 |---|---|---|
-| `users` |（V1.1）账号与角色 | `email`、`password_hash`、`role` |
+| `users` |（V1.1）账号与角色 | `username`、`password_hash`、`role` |
 | `news_events` | 新闻事件（首页滚动来源） | `time`、`location`、`content`、`author_id`、`visibility`、`created_at` |
 | `biographies` | 人物传记（Markdown 整篇） | `title`、`content`、`author_id`、`visibility`、`updated_at` |
 | `event_records` | 事件记录（Markdown 整篇） | `title`、`content`、`author_id`、`visibility`、`updated_at` |

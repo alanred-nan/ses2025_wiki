@@ -11,26 +11,33 @@ import { renderNav, toast } from './ui.js'
 renderNav()
 
 const form = document.getElementById('signup-form')
-const emailInput = document.getElementById('email')
+const usernameInput = document.getElementById('username')
 const passwordInput = document.getElementById('password')
-const emailError = document.getElementById('email-error')
+const usernameError = document.getElementById('username-error')
 const passwordError = document.getElementById('password-error')
 const submit = document.getElementById('submit')
 
+// 与后端 normalizeUsername 同口径：3~32 位，字母/数字/下划线/连字符/点（含中文）
+const USERNAME_RE = /^[\p{L}\p{N}_.-]+$/u
+
 form.addEventListener('submit', async (event) => {
   event.preventDefault()
-  emailError.textContent = ''
+  usernameError.textContent = ''
   passwordError.textContent = ''
-  emailInput.setAttribute('aria-invalid', 'false')
+  usernameInput.setAttribute('aria-invalid', 'false')
   passwordInput.setAttribute('aria-invalid', 'false')
 
-  const email = emailInput.value.trim()
+  const username = usernameInput.value.trim()
   const password = passwordInput.value
 
   let invalid = false
-  if (!email) {
-    emailError.textContent = '请输入邮箱'
-    emailInput.setAttribute('aria-invalid', 'true')
+  if (!username) {
+    usernameError.textContent = '请输入用户名'
+    usernameInput.setAttribute('aria-invalid', 'true')
+    invalid = true
+  } else if (username.length < 3 || username.length > 32 || !USERNAME_RE.test(username)) {
+    usernameError.textContent = '用户名需为 3~32 位，只能用字母、数字、下划线、连字符和点'
+    usernameInput.setAttribute('aria-invalid', 'true')
     invalid = true
   }
   if (!password || password.length < 8) {
@@ -46,14 +53,14 @@ form.addEventListener('submit', async (event) => {
     await request('/api/signup', {
       method: 'POST',
       auth: false,
-      body: { email, password },
+      body: { username, password },
     })
     toast('注册成功，请登录', 'ok')
     location.href = '/login'
   } catch (err) {
     if (err.status === 409) {
-      emailError.textContent = '该邮箱已注册'
-      emailInput.setAttribute('aria-invalid', 'true')
+      usernameError.textContent = '该用户名已被占用'
+      usernameInput.setAttribute('aria-invalid', 'true')
     } else {
       toast(err.message, 'err')
     }

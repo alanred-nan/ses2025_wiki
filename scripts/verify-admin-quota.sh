@@ -34,24 +34,24 @@ req() { local m=$1 p=$2 t=${3:-} b=${4:-}
   fi
 }
 signup() { curl -s -m 10 -o /dev/null -X POST "$BASE/api/signup" \
-  -H 'content-type: application/json' -d "{\"email\":\"$1\",\"password\":\"pass12345\"}"; }
+  -H 'content-type: application/json' -d "{\"username\":\"$1\",\"password\":\"pass12345\"}"; }
 login() { curl -s -m 10 -X POST "$BASE/api/login" -H 'content-type: application/json' \
-  -d "{\"email\":\"$1\",\"password\":\"pass12345\"}" | jget .token; }
+  -d "{\"username\":\"$1\",\"password\":\"pass12345\"}" | jget .token; }
 
 echo "=== 讨论区 admin 发帖不限（契约 §4.5.1 规则 3.1）==="
 
 TAG=$$
-ADMIN_EMAIL="${SEED_ADMIN_EMAIL:-admin@test.local}"
+ADMIN_USERNAME="${SEED_ADMIN_USERNAME:-admin}"
 ADMIN_PASS="${SEED_ADMIN_PASSWORD:-adminpass123}"
-ADMIN_EMAIL=${ADMIN_EMAIL:-admin@test.local}; ADMIN_PASS=${ADMIN_PASS:-adminpass123}
+ADMIN_USERNAME=${ADMIN_USERNAME:-admin}; ADMIN_PASS=${ADMIN_PASS:-adminpass123}
 TADM=$(curl -s -m 10 -X POST "$BASE/api/login" -H 'content-type: application/json' \
-  -d "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"$ADMIN_PASS\"}" | jget .token)
+  -d "{\"username\":\"$ADMIN_USERNAME\",\"password\":\"$ADMIN_PASS\"}" | jget .token)
 [ -n "$TADM" ] || { echo "❌ admin 登录失败"; exit 1; }
 
 # 清掉 admin 今天已有的帖子，让配额从 0 起算（否则受历史数据影响）
 source scripts/_testenv.sh >/dev/null 2>&1
 npx wrangler d1 execute class-history --local \
-  --command="DELETE FROM posts WHERE user_id = (SELECT id FROM users WHERE email='$ADMIN_EMAIL') AND date(created_at,'+8 hours') = date('now','+8 hours')" >/dev/null 2>&1
+  --command="DELETE FROM posts WHERE user_id = (SELECT id FROM users WHERE username='$ADMIN_USERNAME') AND date(created_at,'+8 hours') = date('now','+8 hours')" >/dev/null 2>&1
 
 echo
 echo "--- 1. admin 连发 5 条（超过普通上限 3）---"
@@ -78,9 +78,9 @@ check "used 仍如实统计（≥5）" "$(node -e "let s='';process.stdin.on('da
 
 echo
 echo "--- 3. 普通用户仍限 3 条（防豁免改宽）---"
-U_EMAIL="aq-user-$TAG@test.local"
-signup "$U_EMAIL"
-TU=$(login "$U_EMAIL")
+U_USERNAME="aq-user-$TAG"
+signup "$U_USERNAME"
+TU=$(login "$U_USERNAME")
 C1=$(req POST /api/posts "$TU" '{"content":"u1"}')
 C2=$(req POST /api/posts "$TU" '{"content":"u2"}')
 C3=$(req POST /api/posts "$TU" '{"content":"u3"}')

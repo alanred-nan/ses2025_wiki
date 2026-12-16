@@ -17,14 +17,16 @@ const postHost = document.getElementById('quick-post')
 
 const CONTENT_MAX = 5000
 const LOCATION_MAX = 200
+const TIME_LABEL_MAX = 50
 
 // ---------------------------------------------------------------------------
 // 列表
 // ---------------------------------------------------------------------------
 
 function newsItem(n) {
+  // 有自定义时间词条就显示词条，没有才显示精确时间戳
   const head = el('div', { class: 'item-head' }, [
-    el('strong', { text: formatTime(n.time) }),
+    el('strong', { text: n.time_label ? n.time_label : formatTime(n.time) }),
   ])
   if (n.location) {
     head.append(el('span', { text: '·' }), el('span', { text: n.location }))
@@ -76,7 +78,30 @@ function renderQuickPost() {
     return
   }
 
+  // 时间两种形态（契约 §4.2）：精确时间 / 自定义词条（如「2019年春」）
+  const modeSelect = el('select', {}, [
+    el('option', { value: 'exact', text: '精确时间' }),
+    el('option', { value: 'label', text: '自定义词条' }),
+  ])
   const timeInput = el('input', { type: 'datetime-local' })
+  const timeLabelInput = el('input', {
+    type: 'text',
+    placeholder: '如：2019年春 / 初三上学期期中考',
+    maxlength: String(TIME_LABEL_MAX),
+  })
+  const exactField = el('div', { class: 'field' }, [el('label', { text: '发生时间' }), timeInput])
+  const labelField = el('div', { class: 'field' }, [
+    el('label', { text: '时间词条' }),
+    timeLabelInput,
+    el('span', { class: 'muted small', text: ' 词条最长 50 字；排序按录入时间' }),
+  ])
+  const applyMode = () => {
+    const useLabel = modeSelect.value === 'label'
+    exactField.hidden = useLabel
+    labelField.hidden = !useLabel
+  }
+  modeSelect.addEventListener('change', applyMode)
+
   const locInput = el('input', { type: 'text', placeholder: '地点（可留空）', maxlength: String(LOCATION_MAX) })
   const contentInput = el('textarea', { rows: '4', placeholder: '发生了什么？', maxlength: String(CONTENT_MAX) })
   const visSelect = el('select', {}, [
@@ -100,7 +125,9 @@ function renderQuickPost() {
   })
 
   const form = el('form', { class: 'card', id: 'quick-post-form' }, [
-    el('div', { class: 'field' }, [el('label', { text: '发生时间' }), timeInput]),
+    el('div', { class: 'field' }, [el('label', { text: '时间方式' }), modeSelect]),
+    exactField,
+    labelField,
     el('div', { class: 'field' }, [el('label', { text: '地点' }), locInput]),
     el('div', { class: 'field' }, [
       el('label', { text: '内容' }),
@@ -111,6 +138,8 @@ function renderQuickPost() {
     el('div', { class: 'field' }, [el('label', { text: '可见性' }), visSelect]),
     submit,
   ])
+
+  applyMode()
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault()
@@ -127,8 +156,20 @@ function renderQuickPost() {
     }
 
     // datetime-local → ISO 8601（new Date() 按本地时区解释，toISOString 归一为 UTC）
+    // 自定义词条模式：time 留空，服务端用录入时间兜底，time_label 存词条。
+    const useLabel = modeSelect.value === 'label'
     let time
-    if (timeInput.value) {
+    let timeLabel = null
+    if (useLabel) {
+      timeLabel = timeLabelInput.value.trim()
+      if (!timeLabel) {
+        contentError.textContent = '请输入时间词条'
+        timeLabelInput.setAttribute('aria-invalid', 'true')
+        timeLabelInput.focus()
+        return
+      }
+      time = new Date().toISOString()
+    } else if (timeInput.value) {
       const parsed = new Date(timeInput.value)
       if (Number.isNaN(parsed.getTime())) {
         contentError.textContent = '时间格式不合法'
@@ -146,6 +187,7 @@ function renderQuickPost() {
         method: 'POST',
         body: {
           time,
+          time_label: timeLabel,
           location: locInput.value.trim(),
           content,
           visibility: visSelect.value,

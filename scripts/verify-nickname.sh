@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # ============================================================================
-# scripts/verify-nickname.sh —— 昵称 + 邮箱隐私收窄验收（契约 §3.3 / §3.3.1）
+# scripts/verify-nickname.sh —— 昵称 + 作者字段验收（契约 §3.3 / §3.3.1）
 #
 # 覆盖：
-#   昵称 —— 默认值（邮箱前缀）、设置、清除回退、长度边界、非字符串
-#   隐私 —— 未登录 / 他人 拿不到 author_email；admin 与本人能拿到
+#   昵称 —— 默认值（用户名）、设置、清除回退、长度边界、非字符串
+#   作者字段 —— 所有身份都只有 author_nickname；author_email 已彻底移除
 #   nickname 长度 —— 1 / 20 / 21 字符边界
 #
 # 需 dev 在 8791：
@@ -52,34 +52,34 @@ req() { local m=$1 p=$2 t=${3:-} b=${4:-}
   fi
 }
 signup() { curl -s -m 10 -o /dev/null -X POST "$BASE/api/signup" \
-  -H 'content-type: application/json' -d "{\"email\":\"$1\",\"password\":\"pass12345\"}"; }
+  -H 'content-type: application/json' -d "{\"username\":\"$1\",\"password\":\"pass12345\"}"; }
 login() { curl -s -m 10 -X POST "$BASE/api/login" -H 'content-type: application/json' \
-  -d "{\"email\":\"$1\",\"password\":\"pass12345\"}" | jget .token; }
+  -d "{\"username\":\"$1\",\"password\":\"pass12345\"}" | jget .token; }
 me_id() { curl -s -m 10 "$BASE/api/me" -H "authorization: Bearer $1" | jget .user.id; }
 
-echo "=== 昵称 + 邮箱隐私收窄验收 ==="
+echo "=== 昵称 + 作者字段验收 ==="
 
 TAG=$$
-A_EMAIL="nk-a-$TAG@test.local"
-B_EMAIL="nk-b-$TAG@test.local"
-signup "$A_EMAIL"; signup "$B_EMAIL"
+A_USERNAME="nk-a-$TAG"
+B_USERNAME="nk-b-$TAG"
+signup "$A_USERNAME"; signup "$B_USERNAME"
 
-ADMIN_EMAIL="${SEED_ADMIN_EMAIL:-admin@test.local}"
+ADMIN_USERNAME="${SEED_ADMIN_USERNAME:-admin}"
 ADMIN_PASS="${SEED_ADMIN_PASSWORD:-adminpass123}"
-ADMIN_EMAIL=${ADMIN_EMAIL:-admin@test.local}; ADMIN_PASS=${ADMIN_PASS:-adminpass123}
+ADMIN_USERNAME=${ADMIN_USERNAME:-admin}; ADMIN_PASS=${ADMIN_PASS:-adminpass123}
 TADM=$(curl -s -m 10 -X POST "$BASE/api/login" -H 'content-type: application/json' \
-  -d "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"$ADMIN_PASS\"}" | jget .token)
+  -d "{\"username\":\"$ADMIN_USERNAME\",\"password\":\"$ADMIN_PASS\"}" | jget .token)
 [ -n "$TADM" ] || { echo "❌ admin 登录失败"; exit 1; }
 
-A_ID=$(me_id "$(login "$A_EMAIL")")
-B_ID=$(me_id "$(login "$B_EMAIL")")
+A_ID=$(me_id "$(login "$A_USERNAME")")
+B_ID=$(me_id "$(login "$B_USERNAME")")
 curl -s -m 10 -o /dev/null -X PATCH "$BASE/api/admin/users/$A_ID/role" -H "authorization: Bearer $TADM" -H 'content-type: application/json' -d '{"role":"co-creator"}'
-TA=$(login "$A_EMAIL"); TB=$(login "$B_EMAIL")
+TA=$(login "$A_USERNAME"); TB=$(login "$B_USERNAME")
 
 echo
-echo "--- 1. 默认昵称 = 邮箱前缀 ---"
+echo "--- 1. 默认昵称 = 用户名 ---"
 check "GET /api/me 初始 nickname 为 null" "$(req GET /api/me "$TA" >/dev/null; jget .user.nickname < "$BODY")" ""
-check "GET /api/me 的 display_name 为邮箱前缀" "$(jget .user.display_name < "$BODY")" "nk-a-$TAG"
+check "GET /api/me 的 display_name 为用户名" "$(jget .user.display_name < "$BODY")" "nk-a-$TAG"
 
 echo
 echo "--- 2. 设置昵称 ---"
@@ -92,7 +92,7 @@ echo
 echo "--- 3. 长度与类型校验 ---"
 check "空串 = 清除（200）" "$(req PATCH /api/me "$TA" '{"nickname":""}')" 200
 check "清除后 nickname 为 null" "$(req GET /api/me "$TA" >/dev/null; jget .user.nickname < "$BODY")" ""
-check "清除后 display_name 回退邮箱前缀" "$(jget .user.display_name < "$BODY")" "nk-a-$TAG"
+check "清除后 display_name 回退用户名" "$(jget .user.display_name < "$BODY")" "nk-a-$TAG"
 N1=$(node -e "process.stdout.write('x')")
 N20=$(node -e "process.stdout.write('y'.repeat(20))")
 N21=$(node -e "process.stdout.write('z'.repeat(21))")
@@ -105,44 +105,44 @@ check "全空格视为空（清除）→ 200" "$(req PATCH /api/me "$TA" '{"nick
 check "匿名 PATCH → 401" "$(req PATCH /api/me "" '{"nickname":"x"}')" 401
 
 echo
-echo "--- 4. 【核心】邮箱只给 admin 与本人 ---"
+echo "--- 4. 【核心】作者字段：email 已彻底移除，所有身份一致 ---"
 # A 重新设昵称并发一条新闻
 req PATCH /api/me "$TA" '{"nickname":"Editor-A"}' >/dev/null
 check "A 发新闻 → 201" "$(req POST /api/news "$TA" '{"time":"2025-09-09T09:00:00Z","content":"PRIVACY-TEST"}')" 201
 NEWS=$(jget .news.id < "$BODY")
 
-# 未登录
-req GET '/api/news?limit=100' "" >/dev/null
-check "未登录：有 author_nickname" "$(node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const o=JSON.parse(s);const r=o.news.find(x=>x.id===$NEWS);console.log(r&&r.author_nickname?'yes':'no')})" < "$BODY")" yes
-check "未登录：无 author_email" "$(node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const o=JSON.parse(s);const r=o.news.find(x=>x.id===$NEWS);console.log('author_email' in r?'yes':'no')})" < "$BODY")" no
-
-# 他人（B）
-req GET '/api/news?limit=100' "$TB" >/dev/null
-check "他人：无 author_email" "$(node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const o=JSON.parse(s);const r=o.news.find(x=>x.id===$NEWS);console.log('author_email' in r?'yes':'no')})" < "$BODY")" no
-check "他人：看得到 author_nickname" "$(node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const o=JSON.parse(s);const r=o.news.find(x=>x.id===$NEWS);console.log(r?.author_nickname==='Editor-A'?'yes':'no')})" < "$BODY")" yes
-
-# 本人（A）
-req GET '/api/news?limit=100' "$TA" >/dev/null
-check "本人：有 author_email" "$(node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const o=JSON.parse(s);const r=o.news.find(x=>x.id===$NEWS);console.log('author_email' in r?'yes':'no')})" < "$BODY")" yes
-
-# admin
-req GET '/api/news?limit=100' "$TADM" >/dev/null
-check "admin：有 author_email" "$(node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const o=JSON.parse(s);const r=o.news.find(x=>x.id===$NEWS);console.log('author_email' in r?'yes':'no')})" < "$BODY")" yes
+# 所有身份看到的作者字段都一样：{ author_id, author_nickname }，没有 author_email
+for who in "未登录:" "他人:$TB" "本人:$TA" "admin:$TADM"; do
+  label="${who%%:*}"; tok="${who#*:}"
+  req GET '/api/news?limit=100' "$tok" >/dev/null
+  check "$label：字段里无 author_email" \
+    "$(node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const o=JSON.parse(s);const r=o.news.find(x=>x.id===$NEWS);console.log(r&&('author_email' in r)?'yes':'no')})" < "$BODY")" no
+  check "$label：字段里无 author_username" \
+    "$(node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const o=JSON.parse(s);const r=o.news.find(x=>x.id===$NEWS);console.log(r&&('author_username' in r)?'yes':'no')})" < "$BODY")" no
+  check "$label：author_nickname 相同" \
+    "$(node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const o=JSON.parse(s);const r=o.news.find(x=>x.id===$NEWS);console.log(r?.author_nickname==='Editor-A'?'yes':'no')})" < "$BODY")" yes
+done
 
 echo
-echo "--- 5. 其它栏目同样收窄 ---"
+echo "--- 5. 其它栏目同样没有 email ---"
 req POST /api/biographies "$TA" '{"title":"NICK-BIO","content":"x"}' >/dev/null
 BIO=$(jget .biography.id < "$BODY")
 req GET "/api/biographies/$BIO" "" >/dev/null
-check "纪传详情：未登录无 author_email" "$(lacks_field "$BODY" .biography author_email)" yes
+check "纪传详情：无 author_email" "$(lacks_field "$BODY" .biography author_email)" yes
 check "纪传详情：有 author_nickname" "$(req GET "/api/biographies/$BIO" "" >/dev/null; jget .biography.author_nickname < "$BODY")" "Editor-A"
 req GET "/api/biographies/$BIO" "$TADM" >/dev/null
-check "纪传详情：admin 有 author_email" "$(lacks_field "$BODY" .biography author_email)" no
+check "纪传详情(admin)：无 author_email" "$(lacks_field "$BODY" .biography author_email)" yes
 
 req POST /api/posts "$TA" '{"content":"nick post"}' >/dev/null
 POST_ID=$(jget .post.id < "$BODY")
-check "讨论区：未登录无 author_email" "$(req GET '/api/posts?limit=100' "" >/dev/null; node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const o=JSON.parse(s);const r=o.posts.find(x=>x.id===$POST_ID);console.log(r&&('author_email' in r)?'yes':'no')})" < "$BODY")" no
-check "讨论区：未登录有 author_nickname" "$(req GET '/api/posts?limit=100' "" >/dev/null; node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const o=JSON.parse(s);const r=o.posts.find(x=>x.id===$POST_ID);console.log(r?.author_nickname==='Editor-A'?'yes':'no')})" < "$BODY")" yes
+check "讨论区：无 author_email" "$(req GET '/api/posts?limit=100' "" >/dev/null; node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const o=JSON.parse(s);const r=o.posts.find(x=>x.id===$POST_ID);console.log(r&&('author_email' in r)?'yes':'no')})" < "$BODY")" no
+check "讨论区：有 author_nickname" "$(req GET '/api/posts?limit=100' "" >/dev/null; node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const o=JSON.parse(s);const r=o.posts.find(x=>x.id===$POST_ID);console.log(r?.author_nickname==='Editor-A'?'yes':'no')})" < "$BODY")" yes
+
+echo
+echo "--- 6. 管理页用户列表用 username ---"
+req GET '/api/admin/users?limit=100' "$TADM" >/dev/null
+check "管理页用户列表：含 username" "$(node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const o=JSON.parse(s);const u=o.users.find(x=>x.username==='nk-a-$TAG');console.log(u&&('username' in u)?'yes':'no')})" < "$BODY")" yes
+check "管理页用户列表：无 email" "$(node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const o=JSON.parse(s);const u=o.users.find(x=>x.username==='nk-a-$TAG');console.log(u&&('email' in u)?'yes':'no')})" < "$BODY")" no
 
 echo
 echo "=== 结果：通过 $PASS 条，失败 $FAIL 条 ==="

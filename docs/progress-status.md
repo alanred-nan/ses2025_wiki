@@ -1,7 +1,7 @@
 # 项目进度现状（Progress Status）
 
 > 本文档基于仓库 `alanred-nan/ses2025_wiki` 的 `main` 分支实况与 `concept/` 下设计文档对照生成。
-> **首次生成：W1 中段（仅 T1/T2 完成）**；**最近更新：昵称 + 邮箱隐私收窄 —— 全站展示昵称，邮箱仅本人与管理员可见**。
+> **首次生成：W1 中段（仅 T1/T2 完成）**；**最近更新：邮箱登录改为用户名登录 —— 移除 email 列与 author_email，新增新闻时间自定义词条**。
 > 判断依据 = 仓库里实际存在的文件 + **实际跑通的验收用例**，不采信计划文档中的勾选框。
 >
 > 设计文档：`concept/Structure.md`（架构提案）、`concept/Implementation.md`（8 周落地计划）、`concept/detailed-W1.md`（W1 逐任务拆解）。
@@ -24,7 +24,7 @@
 
 **W8 补遗：内容定向隐藏 —— 新闻/纪传/编年现在可以「对指定用户隐藏」，补上了与讨论区之间的能力差。**
 
-**后续补齐：新闻内联编辑（此前只能发和删）、编辑器预览样式修复、昵称与邮箱隐私收窄（全站展示昵称，邮箱不再对他人公开）。全量回归 409 条全绿。**
+**后续补齐：新闻内联编辑（此前只能发和删）、编辑器预览样式修复、邮箱登录改为用户名登录（移除 email/author_email），新闻时间新增自定义词条选项。全量回归 416 条全绿。**
 
 ### 1.1 变更记录（相对首次快照）
 
@@ -61,7 +61,7 @@
 | **W8** | 快照 + 安全收口 + 运维文档 | 🔴 | 5h | ✅ **完成** | `revisions` 表 + 迁移 0002；Wiki 的 PUT 与三类内容的 DELETE 均存**旧内容**快照（只存不展示，静默失败不阻断主流程）。`users.token_version` + JWT `tv`：改角色递增，旧 token 立即 401（重复设同角色不递增，不无故踢人）。安全响应头四项（nosniff / DENY / Referrer-Policy / CSP）。文档：`operations.md`（部署/备份/回滚/排障）、`user-guide.md`、`retrospective.md`。**24 条用例全过** |
 | **W8-补** | 内容定向隐藏（按用户） | 🔴 | 2.5h | ✅ **完成** | 此前新闻/纪传/编年只有**角色档位**（public/internal/admin_only），无法表达「除了张三其他人都能看」。新增 `content_hidden_users` 表 + 迁移 0003，沿用讨论区 §4.5.8 的定向静音语义。`PATCH /api/content/:type/:id/hidden` 整组覆盖；**列表与详情都叠加过滤**（只过滤列表 = 被隐藏者直读详情可绕过）。与 visibility 取「或」。管理页每条内容可展开勾选面板。**36 条接口用例 + 11 条界面用例全过** |
 | **补** | 新闻内联编辑 | 🔴 | 1.5h | ✅ **完成** | 新闻此前只能发和删、**不能改**（契约 §4.2 只有 GET/POST/DELETE），时间写错只能删了重发、id 与 `created_at` 全部丢失。新增 `PUT /api/news/:id`：走 `guardOwnership`、`co-creator+`、写旧内容快照、**不改 `author_id` 与 `created_at`**。POST/PUT 共用 `readNewsBody` 校验，避免两套口径。前端改为**内联编辑**（新闻无详情端点，跳页还得先造一个）。**23 条接口用例 + 17 条界面用例全过**（契约 §20） |
-| **补** | 昵称 + 邮箱隐私收窄 | 🔴 | 3h | ✅ **完成** | 全站作者展示改为 `author_nickname`，新增 `users.nickname` + 迁移 0004。**邮箱不再对他人公开**（此前所有列表都带 `author_email`，而讨论区匿名可读 = 公网可批量收集同学邮箱）。收窄逻辑集中在 `auth.authorFieldsOf`，只给 **admin 与本人** 返回 `author_email`。新增 `PATCH /api/me` 改昵称与「我的账号」页；导航栏也不再显示邮箱。**28 条接口用例 + 10 条界面用例全过**（契约 §21） |
+| **补** | 邮箱→用户名登录 + 新闻时间词条 | 🔴 | 4h | ✅ **完成** | `users` 表移除 `email` 列，新增 `username`（COLLATE NOCASE，3–32 字符）；登录/注册改用用户名；全站 `author_email` 移除，`authorFieldsOf` 只返回 `{author_id, author_nickname}`（空昵称回退用户名）。`news_events` 新增 `time_label`（自定义时间词条，≤50 字），列表显示词条替代时间戳，排序仍按 `time`。迁移 0006（users 重建）+ 0007（time_label 列） |
 | **修** | feedbacks 表线上缺失 | 🔴 | 1h | ✅ **完成** | 线上「管理员看全部反馈 500」，且 `migrations apply` 报 `No migrations to apply!`。根因：`feedbacks` 只写在 `schema.sql`、**无迁移文件**，线上库是 W5 建的（当时还没这张表）。同批又查出 `post_hidden_users` / `reply_hidden_users` 只存在于迁移、**schema.sql 没有**（全新库会缺表）。已补迁移 0005 + 补齐 schema.sql，并新增 `verify-schema-sync.sh` 双向检查（10 条）。详见契约 §22 |
 | **补** | 讨论区 admin 发帖不限 | 🔴 | 1h | ✅ **完成** | 用户反馈「为什么 admin 也有发帖限制」—— 核实为契约设计疏漏：§4.5.1 规则 3 写「任意登录用户均可发」，限额一视同仁。但限额目的是防刷屏，admin 发的是公告/运营内容，被 3 条/日卡住不合理。改为 admin 不限（**SQL 一字不改**，只把上限传成 `MAX_SAFE_INTEGER`，原子性得以保留）；`quota` 对 admin 返回 `unlimited:true`。**co-creator / read-only 仍限 3 条**，回复始终不计入。**23 条用例全过**（契约 §23） |
 | **补** | 编辑器预览样式修复 | ⚪ | 0.3h | ✅ **完成** | 预览容器只写了 `md-preview`，漏了 `md-body`，导致 Markdown 元素的排版样式（h1/p/blockquote/code/table）全部不生效 —— 看起来像「实时渲染有误」。新增 `verify-preview-style.mjs`（15 条）防回归 |
@@ -96,10 +96,10 @@
 | 3 | `visibility` | 枚举 `public` / `internal` / `admin_only`，默认 `public`，加 `CHECK` | 契约 §1.2 |
 | 4 | 可见性收窄 | 未登录 = `public`；登录非 admin = `public + internal`；admin = 不过滤。**必须在 SQL 层做** | 契约 §1.2 / `Structure.md` §7.3 |
 | 5 | 注册 | 默认角色固定 `read-only`，**忽略请求体 `role`**，**不返回 token** | 契约 §3.1 |
-| 6 | 登录失败 | 「邮箱不存在」与「密码错」响应完全一致（防枚举） | 契约 §3.2 |
+| 6 | 登录失败 | 「用户名不存在」与「密码错」响应完全一致（防枚举） | 契约 §3.2 |
 | 7 | `/api/me` | **必须回查 D1**，role 以库为准，不信 JWT 载荷 | 契约 §3.3 |
 | 8 | 用户不存在 | 返回 `401`，**不是** `404` | 契约 §3.3 |
-| 9 | JWT | HS256，`{sub, email, role, iat, exp}`，有效期 24h，`sub` 为数字 id | 契约 §3.5 |
+| 9 | JWT | HS256，`{sub, username, role, iat, exp}`，有效期 24h，`sub` 为数字 id | 契约 §3.5 |
 | 10 | role 变更是否作废旧 token | **不作废**（无 `token_version`）→ 因此所有鉴权一律回查 D1，JWT role 仅用于 UI 隐藏 | 契约 §4.1 附注 / §7 #4 |
 | 11 | `updated_at` | W1 不用触发器，`UPDATE` 语句手工带 `datetime('now')` | 契约 §4.3 |
 | 12 | 建表范围 | W1 只建 4 表；`revisions` / `feedbacks` **不建**（W7/W8），但留注释占位 | `detailed-W1.md` §4.3.5 |
@@ -225,7 +225,10 @@ ses2025_wiki/
 │   ├── verify-hidden-users.sh ✅ 内容定向隐藏验收（36 条）
 │   ├── verify-news-edit.sh    ✅ 新闻编辑验收（23 条）
 │   ├── verify-preview-style.mjs ✅ 编辑器预览样式回归（15 条）
-│   ├── verify-nickname.sh     ✅ 昵称与邮箱隐私验收（28 条）
+│   ├── verify-nickname.sh     ✅ 昵称与作者字段验收（email 已彻底移除）
+│   ├── verify-username-time-label.mjs ✅ 用户名登录 + 时间词条（58 条）
+│   ├── verify-frontend-pages.mjs ✅ 前端页面冒烟（23 条）
+│   ├── verify-quota-ui.mjs    ✅ 讨论区配额 UI 回归（7 条）
 │   ├── verify-admin-quota.sh  ✅ admin 发帖不限验收（23 条）
 │   └── verify-xss.mjs         ✅ W4 XSS 用例集（42 条）
 └── src/

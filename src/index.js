@@ -44,7 +44,7 @@ const validationError = (c, message) => fail(c, 400, 'VALIDATION_ERROR', message
 /** users 行 → 对外形状。绝不把 password_hash 带出去。 */
 const toPublicUser = (row) => ({
   id: row.id,
-  email: row.email, // 仅用于 /api/me 与登录响应 —— 那是“本人看自己”
+  username: row.username, // 仅用于 /api/me 与登录响应 —— 那是“本人看自己”
   nickname: row.nickname ?? null,
   display_name: displayNameOf(row),
   role: row.role,
@@ -56,18 +56,24 @@ const toPublicUser = (row) => ({
 // 手写 if 足够，不引入 schema 校验库（detailed-W1.md §5.4）。
 // ---------------------------------------------------------------------------
 
-const EMAIL_MAX = 254
+const USERNAME_MIN = 3
+const USERNAME_MAX = 32
+// 允许 Unicode 字母 / 数字 / 下划线 / 连字符 / 点；中文用户名也放行。
+const USERNAME_RE = /^[\p{L}\p{N}_.-]+$/u
 
-/** 返回校验后的归一化邮箱，或 null。契约 §3.1：trim() + 转小写。 */
-function normalizeEmail(value) {
+/**
+ * 返回校验后的用户名，或 null（契约 §3.1）。
+ *   - trim() 后长度 3~32
+ *   - 只允许 字母 / 数字 / 下划线 / 连字符 / 点
+ * 不做大小写归一：库里按 COLLATE NOCASE 匹配，"Alice" 与 "alice" 是同一个账号，
+ * 但展示时保留用户自己写的大小写。
+ */
+function normalizeUsername(value) {
   if (typeof value !== 'string') return null
-  const email = value.trim().toLowerCase()
-  if (email.length === 0 || email.length > EMAIL_MAX) return null
-  // 含 @，且 @ 两侧都非空 —— 契约只要求「含 @ 且长度 ≤ 254」，不引入重正则
-  const at = email.indexOf('@')
-  if (at <= 0 || at === email.length - 1) return null
-  if (email.includes(' ')) return null
-  return email
+  const username = value.trim()
+  if (username.length < USERNAME_MIN || username.length > USERNAME_MAX) return null
+  if (!USERNAME_RE.test(username)) return null
+  return username
 }
 
 async function readJsonBody(c) {
@@ -127,8 +133,13 @@ app.post('/api/signup', async (c) => {
   const body = await readJsonBody(c)
   if (!body) return validationError(c, 'Request body must be a JSON object')
 
-  const email = normalizeEmail(body.email)
-  if (!email) return validationError(c, 'Invalid email')
+  const username = normalizeUsername(body.username)
+  if (!username) {
+    return validationError(
+      c,
+      `Username must be ${USERNAME_MIN}-${USERNAME_MAX} characters (letters, digits, _ - .)`,
+    )
+  }
 
   if (typeof body.password !== 'string' || body.password.length < 8) {
     return validationError(c, 'Password must be at least 8 characters')
@@ -139,17 +150,17 @@ app.post('/api/signup', async (c) => {
 
   try {
     const row = await c.env.DB.prepare(
-      `INSERT INTO users (email, password_hash, role) VALUES (?, ?, ?)
-       RETURNING id, email, role, created_at`,
+      `INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)
+       RETURNING id, username, role, created_at`,
     )
-      .bind(email, passwordHash, DEFAULT_ROLE)
+      .bind(username, passwordHash, DEFAULT_ROLE)
       .first()
 
     return c.json({ user: toPublicUser(row) }, 201)
   } catch (err) {
     // UNIQUE 冲突 → 409（契约 §3.1）。D1 把 SQLite 的报错塞在 message 里。
     if (/UNIQUE constraint failed/i.test(String(err?.message ?? err))) {
-      return fail(c, 409, 'CONFLICT', 'Email already exists')
+      return fail(c, 409, 'CONFLICT', 'Username already exists')
     }
     throw err
   }
@@ -160,35 +171,36 @@ app.post('/api/login', async (c) => {
   const body = await readJsonBody(c)
   if (!body) return validationError(c, 'Request body must be a JSON object')
 
-  // 登录这里不做邮箱格式校验：字段缺失/类型错才算 400，
+  // 登录这里不做用户名格式校验：字段缺失/类型错才算 400，
   // 格式合法但不存在走下面的统一 401，避免把「校验规则」当成账号存在性的探针。
-  if (typeof body.email !== 'string' || typeof body.password !== 'string') {
-    return validationError(c, 'email and password are required')
+  if (typeof body.username !== 'string' || typeof body.password !== 'string') {
+    return validationError(c, 'username and password are required')
   }
 
-  const email = body.email.trim().toLowerCase()
+  // COLLATE NOCASE：用户名大小写不敏感，"Alice" 与 "alice" 是同一个账号。
+  const username = body.username.trim()
   const row = await c.env.DB.prepare(
-    'SELECT id, email, role, password_hash, token_version FROM users WHERE email = ?',
+    'SELECT id, username, role, password_hash, token_version FROM users WHERE username = ? COLLATE NOCASE',
   )
-    .bind(email)
+    .bind(username)
     .first()
 
-  // 防账号枚举：邮箱不存在与密码错误返回**完全相同的**响应。
+  // 防账号枚举：用户名不存在与密码错误返回**完全相同的**响应。
   // 即使用户不存在也跑一次哈希校验，抹平耗时差异。
   const DURATION_PAD_HASH =
     'pbkdf2$100000$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
   const ok = await verifyPassword(body.password, row?.password_hash ?? DURATION_PAD_HASH)
   if (!row || !ok) {
-    return unauthorizedResponse(c, 'Invalid email or password')
+    return unauthorizedResponse(c, 'Invalid username or password')
   }
 
   // 把库里的 token_version 签进 token（W8）：以后该用户被改角色，
   // 库里的值 +1，这枚 token 立即失效。
   const token = await signJwt(
-    { sub: row.id, email: row.email, role: row.role, tv: row.token_version ?? 0 },
+    { sub: row.id, username: row.username, role: row.role, tv: row.token_version ?? 0 },
     c.env,
   )
-  return c.json({ token, user: { id: row.id, email: row.email, role: row.role } })
+  return c.json({ token, user: { id: row.id, username: row.username, role: row.role } })
 })
 
 // GET /api/me —— 当前用户（契约 §3.3）
@@ -196,7 +208,7 @@ app.get('/api/me', requireAuth, async (c) => {
   const payload = c.get('user')
   // 必须回查 D1，role 以库为准（契约 §3.3；JWT 里的 role 只是签发时快照）
   const row = await c.env.DB.prepare(
-    'SELECT id, email, nickname, role, created_at FROM users WHERE id = ?',
+    'SELECT id, username, nickname, role, created_at FROM users WHERE id = ?',
   )
     .bind(payload.sub)
     .first()
@@ -217,7 +229,7 @@ app.patch('/api/me', requireAuth, async (c) => {
   if (typeof body.nickname !== 'string') {
     return validationError(c, 'nickname must be a string')
   }
-  // 空串 = 清除昵称（回退为邮箱前缀）。trim 后再判长度，避免全是空格。
+  // 空串 = 清除昵称（回退为用户名）。trim 后再判长度，避免全是空格。
   const nickname = body.nickname.trim()
   if (nickname.length > NICKNAME_MAX) {
     return validationError(c, `nickname must be at most ${NICKNAME_MAX} characters`)
@@ -229,7 +241,7 @@ app.patch('/api/me', requireAuth, async (c) => {
     .run()
 
   const row = await c.env.DB.prepare(
-    'SELECT id, email, nickname, role, created_at FROM users WHERE id = ?',
+    'SELECT id, username, nickname, role, created_at FROM users WHERE id = ?',
   )
     .bind(user.id)
     .first()

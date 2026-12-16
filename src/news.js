@@ -32,6 +32,7 @@ export const newsRoutes = new Hono()
 
 const CONTENT_MAX = 5000
 const LOCATION_MAX = 200
+const TIME_LABEL_MAX = 50
 const VISIBILITIES = Object.freeze(['public', 'internal', 'admin_only'])
 
 const DEFAULT_LIMIT = 20
@@ -76,10 +77,16 @@ function normalizeTime(value) {
 // 行 → JSON
 // ---------------------------------------------------------------------------
 
-/** row → JSON。viewer 决定 author_email 是否返回（契约 §3.3.1）。 */
+/**
+ * row → JSON。viewer 只用于作者展示（契约 §3.3.1）。
+ *
+ * time_label（自定义时间词条）非空时，前端应显示词条而不是 time ——
+ * 服务端两个都返回，由前端决定怎么排版（见 public/js/news.js）。
+ */
 const toNews = (row, viewer) => ({
   id: row.id,
   time: row.time,
+  time_label: row.time_label ?? null,
   location: row.location,
   content: row.content,
   ...authorFieldsOf(row, viewer),
@@ -137,8 +144,8 @@ newsRoutes.get('/news', async (c) => {
     .first()
 
   const { results } = await c.env.DB.prepare(
-    `SELECT n.id, n.time, n.location, n.content, n.author_id,
-            u.email AS author_email, u.nickname AS author_nickname, n.visibility, n.created_at
+    `SELECT n.id, n.time, n.time_label, n.location, n.content, n.author_id,
+            u.username AS author_username, u.nickname AS author_nickname, n.visibility, n.created_at
        FROM news_events n
        JOIN users u ON u.id = n.author_id
       WHERE ${whereSql}
@@ -176,11 +183,40 @@ newsRoutes.get('/news', async (c) => {
  * 解析新闻载荷。POST 与 PUT 形状完全相同，因此校验只写一遍 ——
  * 两套实现最容易出现「新建时校验严、编辑时校验宽」的不一致。
  *
- * @returns {{time:string, content:string, location:string|null, visibility:string} | {error:string}}
+ * 时间有两种形态（契约 §4.2）：
+ *   1. 精确时间：body.time 是 ISO 8601 —— time_label 为 null。
+ *   2. 自定义词条：body.time_label 是文字（如「2019年春」）—— 此时 body.time
+ *      可以省略，服务端用录入时间兜底，保证排序键始终存在（time 是 NOT NULL）。
+ *      两者都给了就都存：time 用来排序，time_label 用来显示。
+ *
+ * @returns {{time:string, time_label:string|null, content:string, location:string|null, visibility:string} | {error:string}}
  */
 function readNewsBody(body) {
-  const time = normalizeTime(body.time)
-  if (!time) return { error: 'time must be a valid ISO 8601 string' }
+  // time_label（可选）：自定义时间词条。空串 = 清除词条。
+  let timeLabel = null
+  if (body.time_label !== undefined && body.time_label !== null) {
+    if (typeof body.time_label !== 'string') {
+      return { error: 'time_label must be a string' }
+    }
+    const trimmed = body.time_label.trim()
+    if (trimmed.length > TIME_LABEL_MAX) {
+      return { error: `time_label must be at most ${TIME_LABEL_MAX} characters` }
+    }
+    timeLabel = trimmed.length > 0 ? trimmed : null
+  }
+
+  // time：精确时间。有词条时允许省略（走下面的兜底）。
+  let time = null
+  if (body.time !== undefined && body.time !== null && String(body.time).trim() !== '') {
+    time = normalizeTime(body.time)
+    if (!time) return { error: 'time must be a valid ISO 8601 string' }
+  }
+  if (!time) {
+    // 既没有精确时间也没有词条 → 无法排序也无法显示，直接拒。
+    if (!timeLabel) return { error: 'time must be a valid ISO 8601 string' }
+    // 只有词条：排序键取录入时间（此时此刻），显示值用词条。
+    time = new Date().toISOString()
+  }
 
   if (typeof body.content !== 'string') {
     return { error: 'content must be a string' }
@@ -213,7 +249,7 @@ function readNewsBody(body) {
     visibility = body.visibility
   }
 
-  return { time, content, location, visibility }
+  return { time, time_label: timeLabel, content, location, visibility }
 }
 
 // ---------------------------------------------------------------------------
@@ -233,22 +269,22 @@ newsRoutes.post('/news', requireAuth, async (c) => {
 
   const parsed = readNewsBody(body)
   if (parsed.error) return validationError(c, parsed.error)
-  const { time, content, location, visibility } = parsed
+  const { time, time_label, content, location, visibility } = parsed
 
   // author_id 只取服务端回查到的 id —— body 里的 author_id 被彻底忽略（契约 §4.2）
   const row = await c.env.DB.prepare(
-    `INSERT INTO news_events (time, location, content, author_id, visibility)
-     VALUES (?, ?, ?, ?, ?)
-     RETURNING id, time, location, content, author_id, visibility, created_at`,
+    `INSERT INTO news_events (time, time_label, location, content, author_id, visibility)
+     VALUES (?, ?, ?, ?, ?, ?)
+     RETURNING id, time, time_label, location, content, author_id, visibility, created_at`,
   )
-    .bind(time, location, content, user.id, visibility)
+    .bind(time, time_label, location, content, user.id, visibility)
     .first()
 
-  // POST 是本人刚建自己的内容，viewer 传 user（本人会拿到自己的邮箱）
+  // POST 是本人刚建自己的内容，viewer 传 user（本人会拿到自己的展示名）
   return c.json(
     {
       news: toNews(
-        { ...row, author_email: user.email, author_nickname: user.nickname },
+        { ...row, author_username: user.username, author_nickname: user.nickname },
         user,
       ),
     },
@@ -278,7 +314,7 @@ newsRoutes.put('/news/:id', requireAuth, async (c) => {
 
   const parsed = readNewsBody(body)
   if (parsed.error) return validationError(c, parsed.error)
-  const { time, content, location, visibility } = parsed
+  const { time, time_label, content, location, visibility } = parsed
 
   // 快照（W8）：存一份**旧内容**，补上「后写覆盖丢内容」。
   // 必须自己回查完整行 —— guard.row 只含 id / author_id / visibility。
@@ -288,16 +324,16 @@ newsRoutes.put('/news/:id', requireAuth, async (c) => {
   // news_events 表没有 updated_at 列，所以编辑后没有额外时间戳。
   await c.env.DB.prepare(
     `UPDATE news_events
-        SET time = ?, location = ?, content = ?, visibility = ?
+        SET time = ?, time_label = ?, location = ?, content = ?, visibility = ?
       WHERE id = ?`,
   )
-    .bind(time, location, content, visibility, id)
+    .bind(time, time_label, location, content, visibility, id)
     .run()
 
   // 回读一次，保证响应反映库中事实（不靠拼请求体）
   const row = await c.env.DB.prepare(
-    `SELECT n.id, n.time, n.location, n.content, n.author_id,
-            u.email AS author_email, u.nickname AS author_nickname, n.visibility, n.created_at
+    `SELECT n.id, n.time, n.time_label, n.location, n.content, n.author_id,
+            u.username AS author_username, u.nickname AS author_nickname, n.visibility, n.created_at
        FROM news_events n JOIN users u ON u.id = n.author_id
       WHERE n.id = ?`,
   )

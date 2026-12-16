@@ -38,9 +38,9 @@ req() { local m=$1 p=$2 t=${3:-} b=${4:-}
   fi
 }
 signup() { curl -s -m 10 -o /dev/null -X POST "$BASE/api/signup" \
-  -H 'content-type: application/json' -d "{\"email\":\"$1\",\"password\":\"pass12345\"}"; }
+  -H 'content-type: application/json' -d "{\"username\":\"$1\",\"password\":\"pass12345\"}"; }
 login() { curl -s -m 10 -X POST "$BASE/api/login" -H 'content-type: application/json' \
-  -d "{\"email\":\"$1\",\"password\":\"pass12345\"}" | jget .token; }
+  -d "{\"username\":\"$1\",\"password\":\"pass12345\"}" | jget .token; }
 me_id() { curl -s -m 10 "$BASE/api/me" -H "authorization: Bearer $1" | jget .user.id; }
 
 # 列表里是否含某条
@@ -62,18 +62,18 @@ in_list() { # in_list <token> <type-path> <id-key> <id>
 echo "=== 内容定向隐藏验收（契约 §4.8）==="
 
 TAG=$$
-A_EMAIL="hid-a-$TAG@test.local"   # 会被隐藏的人
-B_EMAIL="hid-b-$TAG@test.local"   # 对照组，不受影响
-signup "$A_EMAIL"; signup "$B_EMAIL"
+A_USERNAME="hid-a-$TAG"   # 会被隐藏的人
+B_USERNAME="hid-b-$TAG"   # 对照组，不受影响
+signup "$A_USERNAME"; signup "$B_USERNAME"
 
-ADMIN_EMAIL="${SEED_ADMIN_EMAIL:-admin@test.local}"
+ADMIN_USERNAME="${SEED_ADMIN_USERNAME:-admin}"
 ADMIN_PASS="${SEED_ADMIN_PASSWORD:-adminpass123}"
-ADMIN_EMAIL=${ADMIN_EMAIL:-admin@test.local}; ADMIN_PASS=${ADMIN_PASS:-adminpass123}
+ADMIN_USERNAME=${ADMIN_USERNAME:-admin}; ADMIN_PASS=${ADMIN_PASS:-adminpass123}
 TADM=$(curl -s -m 10 -X POST "$BASE/api/login" -H 'content-type: application/json' \
-  -d "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"$ADMIN_PASS\"}" | jget .token)
+  -d "{\"username\":\"$ADMIN_USERNAME\",\"password\":\"$ADMIN_PASS\"}" | jget .token)
 [ -n "$TADM" ] || { echo "❌ admin 登录失败"; exit 1; }
 
-TA=$(login "$A_EMAIL"); TB=$(login "$B_EMAIL")
+TA=$(login "$A_USERNAME"); TB=$(login "$B_USERNAME")
 A_ID=$(me_id "$TA")
 
 # 造三条内容（三种类型各一，均为 public）

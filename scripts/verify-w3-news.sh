@@ -31,23 +31,23 @@ body() {
 
 echo "== 准备账号 =="
 STAMP=$(date +%s)
-RO_EMAIL="ro-$STAMP@t.com"; CC_EMAIL="cc-$STAMP@t.com"
-curl -s -o /dev/null -X POST "$BASE/api/signup" -H 'content-type: application/json' -d "{\"email\":\"$RO_EMAIL\",\"password\":\"password123\"}"
-curl -s -o /dev/null -X POST "$BASE/api/signup" -H 'content-type: application/json' -d "{\"email\":\"$CC_EMAIL\",\"password\":\"password123\"}"
+RO_USERNAME="ro-$STAMP"; CC_USERNAME="cc-$STAMP"
+curl -s -o /dev/null -X POST "$BASE/api/signup" -H 'content-type: application/json' -d "{\"username\":\"$RO_USERNAME\",\"password\":\"password123\"}"
+curl -s -o /dev/null -X POST "$BASE/api/signup" -H 'content-type: application/json' -d "{\"username\":\"$CC_USERNAME\",\"password\":\"password123\"}"
 
 # 统一从环境变量取种子 admin，与其它脚本保持一致
-AEMAIL="${SEED_ADMIN_EMAIL:-admin@test.local}"
+AUSERNAME="${SEED_ADMIN_USERNAME:-admin}"
 APASS="${SEED_ADMIN_PASSWORD:-adminpass123}"
-AEMAIL=${AEMAIL:-admin@test.local}; APASS=${APASS:-adminpass123}
-ADMIN_TOK=$(tok "$AEMAIL" "$APASS")
-RO_TOK=$(tok "$RO_EMAIL" password123)
-CC_TOK=$(tok "$CC_EMAIL" password123)
+AUSERNAME=${AUSERNAME:-admin}; APASS=${APASS:-adminpass123}
+ADMIN_TOK=$(tok "$AUSERNAME" "$APASS")
+RO_TOK=$(tok "$RO_USERNAME" password123)
+CC_TOK=$(tok "$CC_USERNAME" password123)
 
 # 把 cc 提升为 co-creator（走真正的管理端点，顺带验证 W2 端点仍可用）
 CC_ID=$(body GET /api/me "$CC_TOK" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.parse(s).user.id))")
 PATCH_CODE=$(req PATCH "/api/admin/users/$CC_ID/role" "$ADMIN_TOK" '{"role":"co-creator"}')
 check "admin 提升 cc 为 co-creator" 200 "$PATCH_CODE"
-CC_TOK=$(tok "$CC_EMAIL" password123)  # 重新登录，拿新角色
+CC_TOK=$(tok "$CC_USERNAME" password123)  # 重新登录，拿新角色
 echo "  ro.id / cc.id 就绪"
 
 echo
@@ -137,8 +137,8 @@ check "+08:00 归一化为 UTC ISO" "2025-05-01T00:00:00.000Z" "$NORM"
 
 echo
 echo "== 7. 降权后旧 token 立即失去可见性（以 D1 为准，非 JWT 快照）=="
-STAMP2=$(date +%s%N); A2="a2-$STAMP2@t.com"
-curl -s -o /dev/null -X POST "$BASE/api/signup" -H 'content-type: application/json' -d "{\"email\":\"$A2\",\"password\":\"password123\"}"
+STAMP2=$(date +%s%N); A2="a2-$STAMP2"
+curl -s -o /dev/null -X POST "$BASE/api/signup" -H 'content-type: application/json' -d "{\"username\":\"$A2\",\"password\":\"password123\"}"
 A2_TOK=$(tok "$A2" password123)
 A2_ID=$(body GET /api/me "$A2_TOK" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.parse(s).user.id))")
 curl -s -o /dev/null -X PATCH "$BASE/api/admin/users/$A2_ID/role" -H "authorization: Bearer $ADMIN_TOK" -H 'content-type: application/json' -d '{"role":"admin"}'

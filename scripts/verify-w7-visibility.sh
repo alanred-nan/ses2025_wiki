@@ -39,37 +39,37 @@ req() { # req <method> <path> <token> <body>
 }
 
 signup() { curl -s -m 10 -o /dev/null -w '%{http_code}' -X POST "$BASE/api/signup" \
-  -H 'content-type: application/json' -d "{\"email\":\"$1\",\"password\":\"pass12345\"}"; }
+  -H 'content-type: application/json' -d "{\"username\":\"$1\",\"password\":\"pass12345\"}"; }
 
 login() { curl -s -m 10 -X POST "$BASE/api/login" -H 'content-type: application/json' \
-  -d "{\"email\":\"$1\",\"password\":\"pass12345\"}" | jget .token; }
+  -d "{\"username\":\"$1\",\"password\":\"pass12345\"}" | jget .token; }
 
 me_id() { curl -s -m 10 "$BASE/api/me" -H "authorization: Bearer $1" | jget .user.id; }
 
 echo "=== W7 内容可见性验收（契约 §4.7）==="
 
 TAG=$$
-RO_EMAIL="vis-ro-$TAG@test.local"
-CO_EMAIL="vis-co-$TAG@test.local"
-signup "$RO_EMAIL" >/dev/null
-signup "$CO_EMAIL" >/dev/null
+RO_USERNAME="vis-ro-$TAG"
+CO_USERNAME="vis-co-$TAG"
+signup "$RO_USERNAME" >/dev/null
+signup "$CO_USERNAME" >/dev/null
 
-ADMIN_EMAIL="${SEED_ADMIN_EMAIL:-admin@test.local}"
+ADMIN_USERNAME="${SEED_ADMIN_USERNAME:-admin}"
 ADMIN_PASS="${SEED_ADMIN_PASSWORD:-adminpass123}"
-ADMIN_EMAIL=${ADMIN_EMAIL:-admin@test.local}
+ADMIN_USERNAME=${ADMIN_USERNAME:-admin}
 ADMIN_PASS=${ADMIN_PASS:-adminpass123}
 TADM=$(curl -s -m 10 -X POST "$BASE/api/login" -H 'content-type: application/json' \
-  -d "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"$ADMIN_PASS\"}" | jget .token)
+  -d "{\"username\":\"$ADMIN_USERNAME\",\"password\":\"$ADMIN_PASS\"}" | jget .token)
 if [ -z "$TADM" ]; then
   echo "❌ admin 登录失败，请确认种子账号（npm run db:seed-admin）"
   exit 1
 fi
 
-TRO=$(login "$RO_EMAIL")
-CO_ID=$(me_id "$(login "$CO_EMAIL")")
+TRO=$(login "$RO_USERNAME")
+CO_ID=$(me_id "$(login "$CO_USERNAME")")
 curl -s -m 10 -o /dev/null -X PATCH "$BASE/api/admin/users/$CO_ID/role" \
   -H "authorization: Bearer $TADM" -H 'content-type: application/json' -d '{"role":"co-creator"}'
-TCO=$(login "$CO_EMAIL")
+TCO=$(login "$CO_USERNAME")
 
 # 造三种内容各一条（都用 admin 身份，避免归属干扰）
 req POST /api/news "$TADM" '{"time":"2025-03-03T10:00:00Z","content":"可见性验收-新闻"}' >/dev/null

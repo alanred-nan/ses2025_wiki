@@ -17,12 +17,17 @@
 --   SQLite 无法 ALTER 掉 CHECK，需重建表并迁移数据：
 --     BEGIN;
 --       CREATE TABLE users_new (... 与本文件定义相同 ...);
---       INSERT INTO users_new SELECT id, email, password_hash,
+--       INSERT INTO users_new SELECT id, username, password_hash,
 --         CASE role WHEN 'co-creater' THEN 'co-creator' ELSE role END,
 --         created_at FROM users;
 --       DROP TABLE users; ALTER TABLE users_new RENAME TO users;
---       CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+--       CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
 --     COMMIT;
+--
+-- ⚠️ 登录方式变更说明（email → username，迁移 0006）：
+--   users.email 已改为 users.username（3~32 字符，字母/数字/下划线/连字符/点，
+--   大小写不敏感唯一）。存量库用 migrations/0006_users_username.sql 重建表，
+--   旧用户名由邮箱 @ 前缀推导；详见该迁移文件的注释。
 --   截至提交时远程 D1 尚未创建，无存量数据需迁移。
 --
 -- 执行：
@@ -35,27 +40,30 @@
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS users (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
-  email         TEXT UNIQUE NOT NULL,          -- 服务端统一 trim() + 转小写后写入（契约 §3.1）
+  username      TEXT NOT NULL COLLATE NOCASE     -- 登录名：3~32 字符，字母/数字/下划线/连字符/点
+                CHECK (length(username) BETWEEN 3 AND 32),
   password_hash TEXT NOT NULL,                 -- 格式 pbkdf2$<iter>$<salt_b64>$<hash_b64>
   role          TEXT NOT NULL DEFAULT 'read-only'
                 CHECK (role IN ('admin','co-creator','read-only')),
   -- token_version（W8）：role 变更时 +1，旧 token 里的 tv 对不上就作废。
   -- 解决 auth.js 的已知局限「降权后旧 token 仍带旧角色」。
   token_version INTEGER NOT NULL DEFAULT 0,
-  -- nickname（契约 §3.3.1）：对外展示名。可空 —— 空则回退为邮箱 @ 前缀。
+  -- nickname（契约 §3.3.1）：对外展示名。可空 —— 空则回退为用户名。
   -- **不要求唯一**：班级场景重名很正常，强行唯一会把用户拦在注册之外。
   nickname      TEXT CHECK (nickname IS NULL OR length(nickname) BETWEEN 1 AND 20),
   created_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
-CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(username);
 
 -- ---------------------------------------------------------------------------
 -- news_events —— 新闻事件（结构化，一行一记录；首页滚动来源）
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS news_events (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
-  time       TEXT NOT NULL,                    -- 新闻发生时间，ISO 8601
+  time       TEXT NOT NULL,                    -- 排序键：新闻发生时间，ISO 8601
+  time_label TEXT,                             -- 自定义时间词条（如「2019年春」），可空；非空时优先显示
+              CHECK (time_label IS NULL OR length(time_label) BETWEEN 1 AND 50),
   location   TEXT,                             -- 可空
   content    TEXT NOT NULL,
   author_id  INTEGER NOT NULL REFERENCES users(id),

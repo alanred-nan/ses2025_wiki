@@ -1,8 +1,8 @@
 // ============================================================================
 // public/js/account.js —— 我的账号：修改昵称（契约 §3.3）
 //
-// 昵称是**对外展示名**；邮箱只有本人与管理员能看到（契约 §3.3.1）。
-// 所以本页同时展示邮箱，提醒用户「别人看到的是昵称」。
+// 昵称是**对外展示名**；用户名是登录名（公开可见，因为它是展示名的兜底）。
+// 所以本页同时展示用户名，提醒用户「别人看到的是昵称」。
 //
 // 安全：所有用户内容一律经 el() 走 textContent —— 本文件不出现 innerHTML。
 // ============================================================================
@@ -54,7 +54,7 @@ async function loadAccount() {
           el('span', { class: `tag tag-${me.role === 'admin' ? 'admin_only' : me.role === 'co-creator' ? 'internal' : 'public'}`, text: me.role }),
         ]),
         el('div', { class: 'item-foot' }, [
-          el('span', { class: 'muted small', text: `邮箱（仅你与管理员可见）：${me.email}` }),
+          el('span', { class: 'muted small', text: `用户名：${me.username}` }),
         ]),
         el('div', { class: 'item-foot' }, [
           el('span', { class: 'muted small', text: `注册于 ${formatTime(me.created_at)}` }),
@@ -89,7 +89,7 @@ form.addEventListener('submit', async (e) => {
     const me = data.user
     input.value = me.nickname ?? ''
     saveNicknameCache(me.display_name)
-    toast(raw.length > 0 ? '昵称已更新' : '已清除昵称，将显示邮箱前缀')
+    toast(raw.length > 0 ? '昵称已更新' : '已清除昵称，将显示用户名')
     // 页面顶部导航里的显示名也要跟着变
     renderNav()
     loadAccount()

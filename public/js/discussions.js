@@ -135,14 +135,12 @@ async function loadUsers() {
 }
 
 /**
- * 展示名兜底：服务端已经给出 author_nickname（含“空昵称→邮箱前缀”的回退），
- * 这里只处理老服务端或异常情况下仍收到邮箱的情形 —— 有 @ 就取前缀，
- * 避免把完整邮箱露在页面上（契约 §3.3.1）。
+ * 展示名兜底：服务端已经给出 author_nickname（含“空昵称→用户名”的回退），
+ * 这里只做超长截断 —— 用户名最长 32 字，不会太长，但列表里仍需保持整齐。
  */
 function shortName(name) {
   const s = String(name ?? '')
-  const at = s.indexOf('@')
-  return at > 0 ? s.slice(0, at) : s
+  return s.length > 32 ? `${s.slice(0, 31)}…` : s
 }
 
 /**
@@ -193,7 +191,7 @@ function hidePanel(kind, item, reload) {
         cb.checked = selected.has(u.id)
         return el('label', { class: 'hide-user' }, [
           cb,
-          document.createTextNode(` ${shortName(u.email)}（${u.role}）`),
+          document.createTextNode(` ${shortName(u.username)}（${u.role}）`),
         ])
       }),
     )

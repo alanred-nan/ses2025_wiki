@@ -3,7 +3,7 @@
 //
 // 设计文档「二、登录窗口」：
 //   - 回车直接提交（form 默认行为即可）
-//   - 登录失败统一提示「邮箱或密码错误」，不区分哪项错（防枚举，与后端一致）
+//   - 登录失败统一提示「用户名或密码错误」，不区分哪项错（防枚举，与后端一致）
 //   - 成功后跳主页，导航刷新为已登录态
 // ============================================================================
 
@@ -13,9 +13,9 @@ import { renderNav, toast } from './ui.js'
 renderNav()
 
 const form = document.getElementById('login-form')
-const emailInput = document.getElementById('email')
+const usernameInput = document.getElementById('username')
 const passwordInput = document.getElementById('password')
-const emailError = document.getElementById('email-error')
+const usernameError = document.getElementById('username-error')
 const passwordError = document.getElementById('password-error')
 const submit = document.getElementById('submit')
 
@@ -28,18 +28,18 @@ function nextTarget() {
 
 form.addEventListener('submit', async (event) => {
   event.preventDefault()
-  emailError.textContent = ''
+  usernameError.textContent = ''
   passwordError.textContent = ''
-  emailInput.setAttribute('aria-invalid', 'false')
+  usernameInput.setAttribute('aria-invalid', 'false')
   passwordInput.setAttribute('aria-invalid', 'false')
 
-  const email = emailInput.value.trim()
+  const username = usernameInput.value.trim()
   const password = passwordInput.value
 
   let invalid = false
-  if (!email) {
-    emailError.textContent = '请输入邮箱'
-    emailInput.setAttribute('aria-invalid', 'true')
+  if (!username) {
+    usernameError.textContent = '请输入用户名'
+    usernameInput.setAttribute('aria-invalid', 'true')
     invalid = true
   }
   if (!password) {
@@ -55,7 +55,7 @@ form.addEventListener('submit', async (event) => {
     const data = await request('/api/login', {
       method: 'POST',
       auth: false,
-      body: { email, password },
+      body: { username, password },
     })
     saveToken(data.token)
     // 昵称不进 JWT（会过时），登录响应里也没带；先清缓存，
@@ -64,9 +64,9 @@ form.addEventListener('submit', async (event) => {
     toast('登录成功', 'ok')
     location.href = nextTarget()
   } catch (err) {
-    // 401 一律同一句话 —— 契约要求不区分「邮箱不存在」与「密码错」
+    // 401 一律同一句话 —— 契约要求不区分「用户名不存在」与「密码错」
     if (err.status === 401) {
-      passwordError.textContent = '邮箱或密码错误'
+      passwordError.textContent = '用户名或密码错误'
     } else {
       passwordError.textContent = err.message
     }

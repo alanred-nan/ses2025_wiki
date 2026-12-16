@@ -17,7 +17,7 @@ import { readFileSync } from 'node:fs'
 const BASE = 'http://127.0.0.1:8791'
 const realFetch = globalThis.fetch
 const html = readFileSync('public/discussions.html', 'utf8')
-const login = async (e, p) => (await (await realFetch(`${BASE}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: e, password: p }) })).json()).token
+const login = async (u, p) => (await (await realFetch(`${BASE}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: u, password: p }) })).json()).token
 
 let pass = 0, fail = 0
 const check = (m, e, a) => String(e) === String(a) ? (pass++, console.log('  ✅', m)) : (fail++, console.log(`  ❌ ${m} (期望 ${e}) 实际: ${a}`))
@@ -35,7 +35,10 @@ async function boot(token) {
   return window.document
 }
 
-const tAdmin = await login('admin@test.local', 'adminpass123')
+// 管理员用户名：优先用环境变量，其次用本地种子账号
+const ADMIN_USER = process.env.SEED_ADMIN_USERNAME || 'admintest'
+const ADMIN_PASS = process.env.SEED_ADMIN_PASSWORD || 'adminpass123'
+const tAdmin = await login(ADMIN_USER, ADMIN_PASS)
 
 console.log('=== 讨论区发布区渲染（admin 不限量）===')
 const d = await boot(tAdmin)
@@ -51,9 +54,9 @@ check('输入框未被禁用', textarea.disabled, false)
 
 // 回归对照：普通用户额度用尽时必须仍然禁用
 const tag = Date.now()
-const uEmail = `qu-${tag}@test.local`
-await realFetch(`${BASE}/api/signup`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: uEmail, password: 'pass12345' }) })
-const tu = await login(uEmail, 'pass12345')
+const uName = `qu-${tag}`
+await realFetch(`${BASE}/api/signup`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: uName, password: 'pass12345' }) })
+const tu = await login(uName, 'pass12345')
 for (let i = 1; i <= 3; i++) {
   await realFetch(`${BASE}/api/posts`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tu}` }, body: JSON.stringify({ content: `quota ui ${i}` }) })
 }

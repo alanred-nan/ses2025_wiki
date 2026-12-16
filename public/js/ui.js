@@ -100,8 +100,8 @@ export function renderNav() {
   }
 
   // 已登录：显示昵称 + 退出
-  // 不再显示邮箱：导航在公共场合也可能被旁人看到，而邮箱是个人信息。
-  // getDisplayName() 读 getUser() 里缓存过的昵称，拿不到时回退为邮箱前缀。
+  // 不显示用户名：导航在公共场合也可能被旁人看到。
+  // getDisplayName() 读 getUser() 里缓存过的昵称，拿不到时回退为用户名。
   if (user) {
     const who = el('span', { class: 'nav-user', text: getDisplayName() })
     const out = el('button', {
@@ -127,7 +127,7 @@ export function renderNav() {
  * 监听跨标签页的登录态变化。
  *
  * localStorage 的 storage 事件只会派给**其它**标签页，所以两处都要处理：
- *   - 别的标签登出 → 本页重绘导航（变回未登录），避免“已登出却还显示邮箱”
+ *   - 别的标签登出 → 本页重绘导航（变回未登录），避免“已登出却还显示用户名”
  *   - 用户按后退回到缓存页 → pageshow 时重绘，避免拿到旧登录态
  *
  * 只影响 UI 显隐；真正的鉴权始终在服务端（token 已清则请求自然 401）。

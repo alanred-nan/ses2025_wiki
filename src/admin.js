@@ -21,7 +21,7 @@ const fail = (c, status, code, message) => c.json({ error: { code, message } }, 
 
 const toPublicUser = (row) => ({
   id: row.id,
-  email: row.email,
+  username: row.username,
   role: normalizeRole(row.role),
   created_at: row.created_at,
 })
@@ -59,7 +59,7 @@ adminRoutes.get('/users', async (c) => {
 
   const total = await c.env.DB.prepare('SELECT count(*) AS n FROM users').first()
   const { results } = await c.env.DB.prepare(
-    `SELECT id, email, role, created_at FROM users
+    `SELECT id, username, role, created_at FROM users
       ORDER BY id ASC LIMIT ? OFFSET ?`,
   )
     .bind(limit, offset)
@@ -88,7 +88,7 @@ adminRoutes.patch('/users/:id/role', async (c) => {
   const nextRole = body.role
 
   // 目标用户必须存在 → 否则 404（先查，才能区分 404 与 409）
-  const target = await c.env.DB.prepare('SELECT id, email, role FROM users WHERE id = ?')
+  const target = await c.env.DB.prepare('SELECT id, username, role FROM users WHERE id = ?')
     .bind(id)
     .first()
   if (!target) return fail(c, 404, 'NOT_FOUND', 'User not found')
@@ -123,7 +123,7 @@ adminRoutes.patch('/users/:id/role', async (c) => {
   }
 
   const updated = await c.env.DB.prepare(
-    'SELECT id, email, role, created_at FROM users WHERE id = ?',
+    'SELECT id, username, role, created_at FROM users WHERE id = ?',
   )
     .bind(id)
     .first()

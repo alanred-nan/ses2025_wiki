@@ -35,31 +35,31 @@ req() { # req <method> <path> <token> <body>
 
 login() {
   curl -s -m 10 -X POST "$BASE/api/login" -H 'content-type: application/json' \
-    -d "{\"email\":\"$1\",\"password\":\"$2\"}" | jget .token
+    -d "{\"username\":\"$1\",\"password\":\"$2\"}" | jget .token
 }
 
 signup() {
   curl -s -m 10 -o /dev/null -w '%{http_code}' -X POST "$BASE/api/signup" \
-    -H 'content-type: application/json' -d "{\"email\":\"$1\",\"password\":\"$2\"}"
+    -H 'content-type: application/json' -d "{\"username\":\"$1\",\"password\":\"$2\"}"
 }
 
 echo "== 0. 准备账号 =="
 # 复用已有账号；已存在时 signup 返回 409 也不影响
-A_EMAIL="hide-a-$$@test.local"; B_EMAIL="hide-b-$$@test.local"; C_EMAIL="hide-c-$$@test.local"
-signup "$A_EMAIL" "pass12345" >/dev/null
-signup "$B_EMAIL" "pass12345" >/dev/null
-signup "$C_EMAIL" "pass12345" >/dev/null
+A_USERNAME="hide-a-$$"; B_USERNAME="hide-b-$$"; C_USERNAME="hide-c-$$"
+signup "$A_USERNAME" "pass12345" >/dev/null
+signup "$B_USERNAME" "pass12345" >/dev/null
+signup "$C_USERNAME" "pass12345" >/dev/null
 
-TA=$(login "$A_EMAIL" "pass12345")
-TB=$(login "$B_EMAIL" "pass12345")
-TC=$(login "$C_EMAIL" "pass12345")
+TA=$(login "$A_USERNAME" "pass12345")
+TB=$(login "$B_USERNAME" "pass12345")
+TC=$(login "$C_USERNAME" "pass12345")
 [ -n "$TA" ] && ok "A 登录拿到 token" || bad "A 登录" "空 token"
 [ -n "$TB" ] && ok "B 登录拿到 token" || bad "B 登录" "空 token"
 
 # admin 用种子账号（若未种子则跳过 admin 分支）
-ADMIN_EMAIL="${SEED_ADMIN_EMAIL:-admin@test.local}"
+ADMIN_USERNAME="${SEED_ADMIN_USERNAME:-admin}"
 ADMIN_PASS="${SEED_ADMIN_PASSWORD:-adminpass123}"
-TADM=$(login "$ADMIN_EMAIL" "$ADMIN_PASS")
+TADM=$(login "$ADMIN_USERNAME" "$ADMIN_PASS")
 
 A_ID=$(curl -s -m 10 "$BASE/api/me" -H "authorization: Bearer $TA" | jget .user.id)
 B_ID=$(curl -s -m 10 "$BASE/api/me" -H "authorization: Bearer $TB" | jget .user.id)

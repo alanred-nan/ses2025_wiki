@@ -14,9 +14,19 @@
 
       <form id="signup-form" class="card" style="max-width: 420px" novalidate>
         <div class="field">
-          <label for="email">邮箱</label>
-          <input id="email" name="email" type="email" autocomplete="username" required />
-          <div class="field-error" id="email-error"></div>
+          <label for="username">用户名</label>
+          <input
+            id="username"
+            name="username"
+            type="text"
+            autocomplete="username"
+            minlength="3"
+            maxlength="32"
+            pattern="[A-Za-z0-9_\-\.一-龥]+"
+            placeholder="3~32 位，可用字母、数字、下划线、连字符和点"
+            required
+          />
+          <div class="field-error" id="username-error"></div>
         </div>
         <div class="field">
           <label for="password">密码（至少 8 位）</label>

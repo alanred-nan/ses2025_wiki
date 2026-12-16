@@ -45,13 +45,13 @@ jget() { node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{co
 echo "== 准备账号 =="
 STAMP=$(date +%s%N)
 # 统一从环境变量取种子 admin，与其它脚本保持一致
-AEMAIL="${SEED_ADMIN_EMAIL:-admin@test.local}"
+AUSERNAME="${SEED_ADMIN_USERNAME:-admin}"
 APASS="${SEED_ADMIN_PASSWORD:-adminpass123}"
-AEMAIL=${AEMAIL:-admin@test.local}; APASS=${APASS:-adminpass123}
-ADMIN_TOK=$(tok "$AEMAIL" "$APASS")
-CC1="cc1-$STAMP@t.com"; CC2="cc2-$STAMP@t.com"; RO="ro-$STAMP@t.com"
+AUSERNAME=${AUSERNAME:-admin}; APASS=${APASS:-adminpass123}
+ADMIN_TOK=$(tok "$AUSERNAME" "$APASS")
+CC1="cc1-$STAMP"; CC2="cc2-$STAMP"; RO="ro-$STAMP"
 for e in "$CC1" "$CC2" "$RO"; do
-  curl -s -o /dev/null -X POST "$BASE/api/signup" -H 'content-type: application/json' -d "{\"email\":\"$e\",\"password\":\"password123\"}"
+  curl -s -o /dev/null -X POST "$BASE/api/signup" -H 'content-type: application/json' -d "{\"username\":\"$e\",\"password\":\"password123\"}"
 done
 CC1_ID=$(body GET /api/me "$(tok "$CC1" password123)" | jget 'o.user.id')
 CC2_ID=$(body GET /api/me "$(tok "$CC2" password123)" | jget 'o.user.id')
@@ -178,8 +178,8 @@ check "不存在的 id → 404" 404 "$C"
 
 echo
 echo "== 10. 降权后旧 token 立即失去可见性 =="
-D2="d2-$STAMP@t.com"
-curl -s -o /dev/null -X POST "$BASE/api/signup" -H 'content-type: application/json' -d "{\"email\":\"$D2\",\"password\":\"password123\"}"
+D2="d2-$STAMP"
+curl -s -o /dev/null -X POST "$BASE/api/signup" -H 'content-type: application/json' -d "{\"username\":\"$D2\",\"password\":\"password123\"}"
 D2_ID=$(body GET /api/me "$(tok "$D2" password123)" | jget 'o.user.id')
 curl -s -o /dev/null -X PATCH "$BASE/api/admin/users/$D2_ID/role" -H "authorization: Bearer $ADMIN_TOK" -H 'content-type: application/json' -d '{"role":"admin"}'
 D2_TOK=$(tok "$D2" password123)

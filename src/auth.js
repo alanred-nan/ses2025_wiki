@@ -78,58 +78,48 @@ export function hasRoleAtLeast(user, role) {
 export const NICKNAME_MAX = 20
 
 /**
- * 邮箱 → 默认展示名（取 @ 前缀）。
+ * 用户名 → 默认展示名（没有昵称时直接用用户名）。
  *
  * 为什么推导而不存：老用户全部有这个“默认昵称”，且用户以后设了真昵称
- * 就自然覆盖 —— 不需要一次性回填数据，也不会出现“改邮箱后昵称过时”。
+ * 就自然覆盖 —— 不需要一次性回填数据，也不会出现“改用户名后昵称过时”。
  *
- * @param {string|undefined|null} email
+ * @param {string|undefined|null} username
  * @returns {string}
  */
-export function defaultNicknameFrom(email) {
-  const value = typeof email === 'string' ? email : ''
-  const at = value.indexOf('@')
-  return at > 0 ? value.slice(0, at) : value
+export function defaultNicknameFrom(username) {
+  return typeof username === 'string' ? username : ''
 }
 
 /**
- * 计算对外展示名：有昵称用昵称，否则回退为邮箱前缀。
+ * 计算对外展示名：有昵称用昵称，否则回退为用户名。
  *
- * @param {{nickname?: string|null, email?: string|null}} row
+ * @param {{nickname?: string|null, username?: string|null}} row
  * @returns {string}
  */
 export function displayNameOf(row) {
   const nickname = typeof row?.nickname === 'string' ? row.nickname.trim() : ''
-  return nickname.length > 0 ? nickname : defaultNicknameFrom(row?.email)
+  return nickname.length > 0 ? nickname : defaultNicknameFrom(row?.username)
 }
 
 /**
  * 构造作者展示字段 —— **全站所有列表/详情都用这个，不要手写**。
  *
- * 核心是邮箱的可见性（契约 §3.3.1）：
- *   - 所有人：拿到 author_nickname
- *   - 仅 admin 与**作者本人**：额外拿到 author_email
+ * 核心是作者身份只有一个对外字段 author_nickname（契约 §3.3.1）：
+ *   - 有昵称用昵称，没有就用用户名。
  *
- * 邮箱曾是所有列表的默认字段，而讨论区匿名可读 —— 等于对公网公开同学邮箱。
- * 把判断集中在一个函数里，才不会出现“某个新端点忘了收窄”。
+ * 迁移说明：以前这里还有一条「仅 admin 与作者本人可见 author_email」的分支，
+ * 登录方式改成用户名后 users 表里已无邮箱列，该分支随之删除 ——
+ * 少一个字段就少一处泄露面，也少一处将来忘记收窄的地方。
  *
- * @param {object} row 含 author_id / author_email / author_nickname 的行
- * @param {{id?:number, role?:string}|null|undefined} viewer 当前观看者（D1 回查）
- * @returns {{author_id:number, author_nickname:string, author_email?:string}}
+ * @param {object} row 含 author_id / author_nickname 的行
+ * @param {{id?:number, role?:string}|null|undefined} _viewer 当前观看者（D1 回查）
+ * @returns {{author_id:number, author_nickname:string}}
  */
-export function authorFieldsOf(row, viewer) {
-  const out = {
+export function authorFieldsOf(row, _viewer) {
+  return {
     author_id: row.author_id,
-    author_nickname: displayNameOf({ nickname: row.author_nickname, email: row.author_email }),
+    author_nickname: displayNameOf({ nickname: row.author_nickname, username: row.author_username }),
   }
-
-  const isAdmin = viewer ? normalizeRole(viewer.role) === 'admin' : false
-  const isSelf = viewer ? Number(viewer.id) === Number(row.author_id) : false
-  if (isAdmin || isSelf) {
-    out.author_email = row.author_email
-  }
-
-  return out
 }
 
 function bytesToBase64Url(bytes) {
@@ -260,7 +250,7 @@ export async function verifyPassword(password, stored) {
 
 // ---------------------------------------------------------------------------
 // JWT（HS256）
-// 载荷：{ sub, email, role, iat, exp }，sub 为用户 id（数字），见契约 §3.5。
+// 载荷：{ sub, username, role, tv, iat, exp }，sub 为用户 id（数字），见契约 §3.5。
 // ---------------------------------------------------------------------------
 
 export async function signJwt(payload, env) {
@@ -268,7 +258,7 @@ export async function signJwt(payload, env) {
   const now = Math.floor(Date.now() / 1000)
   const body = {
     sub: payload.sub,
-    email: payload.email,
+    username: payload.username,
     role: payload.role,
     // tv = 签发时用户的 token_version（W8）。role 或密码变更时库里的值会 +1，
     // 旧 token 的 tv 对不上即作废（见 loadCurrentUser）。
@@ -350,13 +340,13 @@ export async function attachUser(c, next) {
  * 同时把数据库里可能存在的脏角色值经 normalizeRole 收窄，
  * 让下游拿到的 role 一定是三枚举之一。
  *
- * @returns {Promise<{id:number,email:string,role:string,created_at:string}|null>}
+ * @returns {Promise<{id:number,username:string,role:string,created_at:string}|null>}
  */
 export async function loadCurrentUser(c) {
   const payload = c.get('user')
   if (!payload) return null
   const row = await c.env.DB.prepare(
-    'SELECT id, email, nickname, role, token_version, created_at FROM users WHERE id = ?',
+    'SELECT id, username, nickname, role, token_version, created_at FROM users WHERE id = ?',
   )
     .bind(payload.sub)
     .first()

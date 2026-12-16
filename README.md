@@ -25,7 +25,7 @@ npm run db:create     # 输出 database_id，回填到 wrangler.toml
 |---|---|---|---|
 | `JWT_SECRET` | JWT HS256 签名密钥（缺失即启动报错） | `.dev.vars` | `npx wrangler secret put JWT_SECRET` |
 | `JWT_EXPIRES_IN_SECONDS` | token 有效期，默认 86400 | `.dev.vars` | 同上 |
-| `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` | 首个 admin 种子账号 | `.dev.vars` | 不设（一次性脚本） |
+| `SEED_ADMIN_USERNAME` / `SEED_ADMIN_PASSWORD` | 首个 admin 种子账号 | `.dev.vars` | 不设（一次性脚本） |
 
 `.dev.vars` 已在 `.gitignore`，**绝不入库**。
 
@@ -48,10 +48,11 @@ src/feedback.js        反馈：提交（co-creator+）、列表/标记（仅 ad
 src/content.js         内容可见性调整（仅 admin，表名只经白名单）
 src/revisions.js       保存快照（默认静默失败，不阻断主流程）
 schema.sql             9 张表一次建对（可重复执行，不清数据）
-migrations/            增量迁移（W6 定向隐藏、W8 token_version + revisions）
+migrations/            增量迁移（W6 定向隐藏、W8 token_version + revisions、用户名登录 + 时间词条）
 scripts/seed-admin.mjs 种子 admin（复用 src/auth.js 的 hashPassword）
-scripts/verify-*.sh    各周验收脚本（共 274 条用例）
-scripts/verify-all.sh  一键全量回归
+scripts/verify-*.sh    各周验收脚本（bash 套件）
+scripts/verify-*.mjs   Node 验收脚本（用户名登录 + 时间词条 / 前端页面冒烟 / 配额 UI / XSS / 预览样式）
+scripts/verify-all.sh  一键全量回归（416 条用例）
 public/                静态资源：首页 / 新闻 / 纪传 / 编年 / 讨论 / 反馈 / 管理 / 登录 / 注册
 public/js/markdown.js  Markdown 渲染管线（marked → DOMPurify），全站唯一 HTML 注入点
 public/vendor/         marked / DOMPurify 浏览器构建（升级依赖时需手动同步）
@@ -75,7 +76,9 @@ curl http://127.0.0.1:8787/api/health       # {"ok":true,...,"db":"ok"}
 ```bash
 bash scripts/verify-w3-news.sh   # W3：news_events 越权（29 条）
 bash scripts/verify-w4-wiki.sh   # W4：biographies / events 越权（35 条）
-npm run verify:all               # 全量回归（274 条）
+node scripts/verify-username-time-label.mjs  # 用户名登录 + 时间词条（58 条，不需要 bash）
+node scripts/verify-frontend-pages.mjs       # 前端页面冒烟（23 条）
+npm run verify:all               # 全量回归（416 条）
 node scripts/verify-xss.mjs      # W4：XSS 用例集（42 条，不需要 dev）
 ```
 

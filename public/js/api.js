@@ -55,7 +55,7 @@ function decodeBase64Url(segment) {
 }
 
 /**
- * 返回 { id, email, role } 或 null。
+ * 返回 { id, username, role } 或 null。
  * id 从 JWT 的 sub（数字）取出，与后端 /api/me 形状对齐。
  */
 export function getUser() {
@@ -70,7 +70,7 @@ export function getUser() {
       clearToken()
       return null
     }
-    return { id: payload.sub, email: payload.email, role: payload.role }
+    return { id: payload.sub, username: payload.username, role: payload.role }
   } catch {
     return null
   }
@@ -158,7 +158,7 @@ export function saveNicknameCache(nickname) {
 
 /**
  * 当前用户应显示的昵称。
- * 缓存miss时回退为邮箱 @ 前缀 —— 与服务端 defaultNicknameFrom 同一口径。
+ * 缓存miss时回退为用户名 —— 与服务端 defaultNicknameFrom 同一口径。
  */
 export function getDisplayName() {
   const user = getUser()
@@ -169,9 +169,7 @@ export function getDisplayName() {
   } catch {
     /* 忽略 */
   }
-  const email = String(user.email ?? '')
-  const at = email.indexOf('@')
-  return at > 0 ? email.slice(0, at) : email
+  return String(user.username ?? '')
 }
 
 /** 登出时清掉昵称缓存，避免下一个登录的人看到上一个人的名字。 */

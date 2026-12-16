@@ -67,7 +67,7 @@ async function readJsonBody(c) {
 const toFeedback = (row, viewer) => ({
   id: row.id,
   user_id: row.user_id,
-  ...authorFieldsOf({ author_id: row.user_id, author_email: row.author_email, author_nickname: row.author_nickname }, viewer),
+  ...authorFieldsOf({ author_id: row.user_id, author_username: row.author_username, author_nickname: row.author_nickname }, viewer),
   content: row.content,
   status: RESOLVED_TO_STATUS[Number(row.is_resolved)] ?? 'open',
   created_at: row.created_at,
@@ -75,7 +75,7 @@ const toFeedback = (row, viewer) => ({
 })
 
 /** 统一的 SELECT 列清单，避免两处查询口径漂移。 */
-const FEEDBACK_COLUMNS = `f.id, f.user_id, u.email AS author_email, u.nickname AS author_nickname, f.content,
+const FEEDBACK_COLUMNS = `f.id, f.user_id, u.username AS author_username, u.nickname AS author_nickname, f.content,
          f.is_resolved, f.created_at, f.resolved_at`
 
 // ---------------------------------------------------------------------------
@@ -148,7 +148,7 @@ feedbackRoutes.post('/feedback', requireAuth, async (c) => {
   }
 
   // user_id 取服务端身份，请求体里的 user_id 视而不见（契约 §4.6.1 #5）。
-  // 用 RETURNING 拿 id，再 join 一次拿 author_email —— 保证响应形状与列表完全一致。
+  // 用 RETURNING 拿 id，再 join 一次拿作者字段 —— 保证响应形状与列表完全一致。
   const inserted = await c.env.DB.prepare(
     `INSERT INTO feedbacks (user_id, content) VALUES (?, ?) RETURNING id`,
   )

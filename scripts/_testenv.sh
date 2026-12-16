@@ -17,9 +17,9 @@ export BASE="http://127.0.0.1:8791"
 
 mkdir -p "$PROJECT_ROOT/.tmp" 2>/dev/null || true
 
-# 取 token：tok <email> <password>
+# 取 token：tok <username> <password>
 tok() {
   curl -s -m 10 -X POST "$BASE/api/login" -H 'content-type: application/json' \
-    -d "{\"email\":\"$1\",\"password\":\"$2\"}" \
+    -d "{\"username\":\"$1\",\"password\":\"$2\"}" \
     | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{console.log(JSON.parse(s).token||'')}catch{console.log('')}})"
 }

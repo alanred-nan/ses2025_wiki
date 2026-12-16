@@ -6,7 +6,7 @@
 #   npx wrangler dev --port 8791
 #
 # 注意：本脚本会新建大量测试账号与内容（可重复运行，不影响既有数据），
-#       但**不会**改动 admin@test.local 等种子账号的角色。
+#       但**不会**改动 admin 等种子账号的角色。
 # ============================================================================
 
 set -u
@@ -53,7 +53,9 @@ run_suite "admin 发帖不限"           bash scripts/verify-admin-quota.sh
 run_suite "讨论区发布区渲染"         node scripts/verify-quota-ui.mjs
 run_suite "新闻编辑"                 bash scripts/verify-news-edit.sh
 run_suite "预览样式"                 node scripts/verify-preview-style.mjs
-run_suite "昵称与邮箱隐私"           bash scripts/verify-nickname.sh
+run_suite "昵称与作者字段"           bash scripts/verify-nickname.sh
+run_suite "用户名登录 + 时间词条"     node scripts/verify-username-time-label.mjs
+run_suite "前端页面冒烟"             node scripts/verify-frontend-pages.mjs
 run_suite "W7 反馈"                 bash scripts/verify-w7-feedback.sh
 run_suite "W7 内容可见性"           bash scripts/verify-w7-visibility.sh
 run_suite "W3 新闻"                 bash scripts/verify-w3-news.sh

@@ -4,5 +4,5 @@ JWT_SECRET=change-me-to-a-long-random-string
 JWT_EXPIRES_IN_SECONDS=86400
 
 # 种子 admin（T6 使用；仅本地/一次性脚本读取）
-SEED_ADMIN_EMAIL=admin@example.com
+SEED_ADMIN_USERNAME=admin
 SEED_ADMIN_PASSWORD=change-me-please-8chars

@@ -31,22 +31,22 @@ req() { # req <method> <path> <token> <body>
 }
 
 signup() { curl -s -m 10 -o /dev/null -w '%{http_code}' -X POST "$BASE/api/signup" \
-  -H 'content-type: application/json' -d "{\"email\":\"$1\",\"password\":\"pass12345\"}"; }
+  -H 'content-type: application/json' -d "{\"username\":\"$1\",\"password\":\"pass12345\"}"; }
 
 login() { curl -s -m 10 -X POST "$BASE/api/login" -H 'content-type: application/json' \
-  -d "{\"email\":\"$1\",\"password\":\"$2\"}" | jget .token; }
+  -d "{\"username\":\"$1\",\"password\":\"$2\"}" | jget .token; }
 
 me_id() { curl -s -m 10 "$BASE/api/me" -H "authorization: Bearer $1" | jget .user.id; }
 
 UID_TAG=$$
-A_EMAIL="del-a-$UID_TAG@test.local"
-B_EMAIL="del-b-$UID_TAG@test.local"
-signup "$A_EMAIL"; signup "$B_EMAIL"
-TA=$(login "$A_EMAIL" "pass12345")
-TB=$(login "$B_EMAIL" "pass12345")
-ADMIN_EMAIL="${SEED_ADMIN_EMAIL:-admin@test.local}"
+A_USERNAME="del-a-$UID_TAG"
+B_USERNAME="del-b-$UID_TAG"
+signup "$A_USERNAME"; signup "$B_USERNAME"
+TA=$(login "$A_USERNAME" "pass12345")
+TB=$(login "$B_USERNAME" "pass12345")
+ADMIN_USERNAME="${SEED_ADMIN_USERNAME:-admin}"
 ADMIN_PASS="${SEED_ADMIN_PASSWORD:-adminpass123}"
-TADM=$(login "$ADMIN_EMAIL" "$ADMIN_PASS")
+TADM=$(login "$ADMIN_USERNAME" "$ADMIN_PASS")
 
 A_ID=$(me_id "$TA"); B_ID=$(me_id "$TB")
 
@@ -58,7 +58,7 @@ if [ -n "$TADM" ]; then
   curl -s -m 10 -o /dev/null -X PATCH "$BASE/api/admin/users/$A_ID/role" \
     -H "authorization: Bearer $TADM" -H 'content-type: application/json' \
     -d '{"role":"co-creator"}'
-  TA=$(login "$A_EMAIL" "pass12345")  # 重新登录拿新 role
+  TA=$(login "$A_USERNAME" "pass12345")  # 重新登录拿新 role
 fi
 
 echo

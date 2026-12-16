@@ -42,11 +42,11 @@ const RESPONSE_KEY = Object.freeze({
  * 分开写而不是取 *，避免将来加列时把内部字段（如 is_hidden）带出去。
  */
 const SELECT_COLUMNS = Object.freeze({
-  news: 'n.id, n.time, n.location, n.content, n.author_id, u.email AS author_email, u.nickname AS author_nickname, n.visibility, n.created_at',
+  news: 'n.id, n.time, n.time_label, n.location, n.content, n.author_id, u.username AS author_username, u.nickname AS author_nickname, n.visibility, n.created_at',
   biographies:
-    'd.id, d.title, d.content, d.author_id, u.email AS author_email, u.nickname AS author_nickname, d.visibility, d.created_at, d.updated_at',
+    'd.id, d.title, d.content, d.author_id, u.username AS author_username, u.nickname AS author_nickname, d.visibility, d.created_at, d.updated_at',
   events:
-    'd.id, d.title, d.content, d.author_id, u.email AS author_email, u.nickname AS author_nickname, d.visibility, d.created_at, d.updated_at',
+    'd.id, d.title, d.content, d.author_id, u.username AS author_username, u.nickname AS author_nickname, d.visibility, d.created_at, d.updated_at',
 })
 
 // ---------------------------------------------------------------------------
@@ -66,14 +66,14 @@ async function readJsonBody(c) {
 }
 
 /**
- * 行 → 对外形状：把 author_email 收窄为「仅 admin 与本人可见」（契约 §3.3.1）。
+ * 行 → 对外形状：作者字段统一走 authorFieldsOf（契约 §3.3.1）。
  * content.js 的所有响应都是 admin 操作返回的，因此 viewer 恒为 admin。
  */
 function withAuthorFields(row, viewer) {
-  const { author_email, author_nickname, ...rest } = row
+  const { author_username, author_nickname, ...rest } = row
   return {
     ...rest,
-    ...authorFieldsOf({ author_id: row.author_id, author_email, author_nickname }, viewer),
+    ...authorFieldsOf({ author_id: row.author_id, author_username, author_nickname }, viewer),
   }
 }
 

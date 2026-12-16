@@ -42,10 +42,10 @@ req() { # req <method> <path> <token> <body>
 }
 
 signup() { curl -s -m 10 -o /dev/null -w '%{http_code}' -X POST "$BASE/api/signup" \
-  -H 'content-type: application/json' -d "{\"email\":\"$1\",\"password\":\"pass12345\"}"; }
+  -H 'content-type: application/json' -d "{\"username\":\"$1\",\"password\":\"pass12345\"}"; }
 
 login() { curl -s -m 10 -X POST "$BASE/api/login" -H 'content-type: application/json' \
-  -d "{\"email\":\"$1\",\"password\":\"pass12345\"}" | jget .token; }
+  -d "{\"username\":\"$1\",\"password\":\"pass12345\"}" | jget .token; }
 
 me_id() { curl -s -m 10 "$BASE/api/me" -H "authorization: Bearer $1" | jget .user.id; }
 
@@ -68,24 +68,24 @@ rev_latest_content() { # rev_latest_content <type> <content_id>
 echo "=== W8 验收（快照 + token_version）==="
 
 TAG=$$
-W_EMAIL="w8-co-$TAG@test.local"
-signup "$W_EMAIL" >/dev/null
+W_USERNAME="w8-co-$TAG"
+signup "$W_USERNAME" >/dev/null
 
-ADMIN_EMAIL="${SEED_ADMIN_EMAIL:-admin@test.local}"
+ADMIN_USERNAME="${SEED_ADMIN_USERNAME:-admin}"
 ADMIN_PASS="${SEED_ADMIN_PASSWORD:-adminpass123}"
-ADMIN_EMAIL=${ADMIN_EMAIL:-admin@test.local}
+ADMIN_USERNAME=${ADMIN_USERNAME:-admin}
 ADMIN_PASS=${ADMIN_PASS:-adminpass123}
 TADM=$(curl -s -m 10 -X POST "$BASE/api/login" -H 'content-type: application/json' \
-  -d "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"$ADMIN_PASS\"}" | jget .token)
+  -d "{\"username\":\"$ADMIN_USERNAME\",\"password\":\"$ADMIN_PASS\"}" | jget .token)
 if [ -z "$TADM" ]; then
   echo "❌ admin 登录失败（先跑 npm run db:seed-admin）"
   exit 1
 fi
 
-W_ID=$(me_id "$(login "$W_EMAIL")")
+W_ID=$(me_id "$(login "$W_USERNAME")")
 curl -s -m 10 -o /dev/null -X PATCH "$BASE/api/admin/users/$W_ID/role" \
   -H "authorization: Bearer $TADM" -H 'content-type: application/json' -d '{"role":"co-creator"}'
-TCO=$(login "$W_EMAIL")
+TCO=$(login "$W_USERNAME")
 
 echo
 echo "--- A1. PUT 存的是旧内容 ---"
@@ -131,9 +131,9 @@ echo "$COLS" | grep -qx 'visibility' && bad "revisions 不含 visibility 列" "�
 
 echo
 echo "--- B1. token_version 让旧 token 立即失效 ---"
-T_EMAIL="w8-tv-$TAG@test.local"
-signup "$T_EMAIL" >/dev/null
-T1=$(login "$T_EMAIL")
+T_USERNAME="w8-tv-$TAG"
+signup "$T_USERNAME" >/dev/null
+T1=$(login "$T_USERNAME")
 TW_ID=$(me_id "$T1")
 check "改角色前 /api/me → 200"        "$(req GET /api/me "$T1")" 200
 
@@ -144,7 +144,7 @@ check "改角色后旧 token /api/me → 401" "$(req GET /api/me "$T1")" 401
 check "改角色后旧 token 写操作 → 401"   "$(req POST /api/biographies "$T1" '{"title":"x","content":"y"}')" 401
 check "旧 token 读公开列表仍可用（列表匿名可读）" "$(req GET /api/news "")" 200
 
-T2=$(login "$T_EMAIL")
+T2=$(login "$T_USERNAME")
 check "重新登录后 /api/me → 200"      "$(req GET /api/me "$T2")" 200
 check "新 token 角色已是 co-creator"   "$(jget .user.role < "$BODY")" co-creator
 
