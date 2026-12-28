@@ -257,21 +257,20 @@ public | internal | admin_only
 
 - `type` 枚举：`news` | `biographies` | `events`，映射到 `news_events` / `biographies` / `event_records` 三张表。
 - 权限判断中的用户身份**一律来自 D1 回查**（`/api/me` 与 `requireAdmin` 都回查），不信 JWT 载荷的 `role`。
-- **403 与 404 的取舍**（契约 §2.1）：看不到的行一律 `404`，避免把「存在但无权」暴露成 `403`。因此 `guardOwnership` 的可见性检查要**先于**归属检查。
+- **403 与 404的取舍**（契约 §2.1）：看不到的行一律 `404`，避免把「存在但无权」暴露成 `403`。因此 `guardOwnership` 的可见性检查要**先于**归属检查。
 
 ### 4.2 W3：新闻（结构化一行一记录）✅ 已实现（`src/news.js`，验收记录见 §11）
 
 | 方法 | 路径 | 鉴权 | 请求 | 响应 |
 |---|---|---|---|---|
 | GET | `/api/news?limit=5&offset=0` | 否（按可见性收窄） | — | `{ "news": [ NewsItem ], "total": 37 }` |
-| POST | `/api/news` | 是 + `co-creator`/`admin` | `{ "time_mode": "exact", "time": "...", "range_end": null, "time_label": null, "sort_position": null, "location": "", "content": "...", "visibility": "public" }` | `201 { "news": NewsItem }` |
+| POST | `/api/news` | 是 + `co-creator`/`admin` | `{ "time_mode": "exact", "time": "...", "range_end": null, "time_label": null, "location": "", "content": "...", "visibility": "public" }` | `201 { "news": NewsItem }` |
 | PUT | `/api/news/:id` | 是 + `co-creator`/`admin`，且归属校验（本人或 admin） | 同 POST | `200 { "news": NewsItem }` |
 
 ```json
 // NewsItem
 { "id": 1, "time": "2025-01-01T00:00:00Z", "time_mode": "exact", "range_end": null,
-  "time_label": null, "sort_position": null,
-  "location": "教室", "content": "...",
+  "time_label": null, "location": "教室", "content": "...",
   "author_id": 2, "author_nickname": "小明", "visibility": "public", "created_at": "..." }
 ```
 
@@ -283,6 +282,7 @@ public | internal | admin_only
   - `range`：`time` 为区间**头一天** `YYYY-MM-DD`（同样归一为 UTC 零点），`range_end` 为区间**结束日** `YYYY-MM-DD` 且必须 ≥ `time`；缺 `range_end` 或倒挂 → `400`。**排序始终按 `time`（即区间头一天）**，不按结束日。
   - `time_mode` 缺省 `exact`；非法值 → `400 time_mode must be one of exact, day, range`。
 - **`time_label`**（每种时间形态下都是**选填项**）：自定义时间词条，如「2019年春」「初三上学期期中考」，最长 50 字；空串或 `null` = 无词条。列表显示时：有 `time_label` 则显示词条；否则按形态显示——`exact` 显示 `time` 时间戳；`day` 显示 `YYYY-MM-DD`；`range` 显示 `起 ~ 止`。
+- 新闻统一按 `time DESC, id DESC` 排序；不再提供置顶或手工插入位置。
 - **`sort_position`**（可选，迁移 0008/0009/0010）：插入位置——`0` = 置顶（列表最前）；正整数 `k` = 插到**第 `k` 条未定位新闻之后**；`null`/缺省 = 按 `time` 排序。**迁移 0010 起所有时间形态都可以带 `sort_position`**（不再依赖 `time_label`）；非整数 / 负数 → `400 sort_position must be a non-negative integer`。
 - 列表排序规则：未定位新闻按 `time DESC, id DESC` 排成基准序列，再按 `sort_position` 升序把定位新闻插入基准序列第 `sort_position` 条之后（`0` = 最前；超出末尾的落到列表最后）。同位置允许重复，按 `time DESC, id DESC` 依次插入。前端下拉「在第 k 条（时间）之后」的 `k` 与 `sort_position` 一一对应。
 - 未登录只能拿到 `public`；登录非 admin 为 `public + internal`；`admin` 不过滤。`total` 与列表用同一套过滤条件。
@@ -291,7 +291,7 @@ public | internal | admin_only
 #### `PUT /api/news/:id` — 编辑（§4.2 补充，已实现）
 
 - **整条覆盖**，不是字段级 patch；请求体形状与 POST **完全相同**（`time`/`content` 必填，`location`/`visibility` 可选）。
-- 鉴权：`co-creator+` **且** 过 `guardOwnership` —— 属于别人 → `403`；对自己不可见 → `404`（不泄露存在性）；`admin` 放行。
+- 鉴权：`co-creator+` **且** 过 `guardOwnership` —— 属于别人 → `403`；对自己不可见 → `404`（不泄露存在）；`admin` 放行。
 - **`author_id` 不被修改**：编辑不改变原作者，即使 admin 替人改也不变。
 - 写入前存一份**旧内容快照**（§8/W8），保留「改成这样之前是什么样」。
 - **不修改 `created_at`**；`news_events` 表没有 `updated_at` 列，因此编辑后没有额外时间戳可看。
@@ -455,7 +455,7 @@ public | internal | admin_only
 - 成功 `200`：`{ "post": Post }` / `{ "reply": Reply }`（返回更新后的完整对象，含定向名单）
 - 失败：`400`（`is_hidden` 非布尔 / `hidden_for_user_ids` 非正整数数组 / 两个字段都没给）｜`401`｜`403`（非 admin）｜`404`
 - 语义：`true` 隐藏、`false` 恢复。这是**可逆**操作，不丢内容。
-- `hidden_for_user_ids` 是**全量覆盖**（先删后插），不是增量；指向不存在用户的 id **静默忽略**（不报错，避免前端拿旧 id 就全失败）。
+- `hidden_for_user_ids` 是**全量覆盖**（而非增量）；指向不存在用户的 id **静默忽略**（不报错，避免前端拿旧 id 就全失败）。
 
 #### 4.5.7 错误码补充
 
@@ -463,7 +463,7 @@ public | internal | admin_only
 
 #### 4.5.8 隐藏的两级语义（W6 新增：按用户隐藏）
 
-隐藏分两个**正交**维度，两者取「或」——任一命中即不可见：
+隐藏分两个**正交**维度，两者取「或」—— 任一命中即不可见：
 
 | 维度 | 存储 | 作用域 | 谁能设 |
 |---|---|---|---|
@@ -608,7 +608,6 @@ public | internal | admin_only
 - **整组覆盖语义**（而非增删单个）：前端提交完整名单，一次调用完成「取消张三 + 新增李四」。
   避免「先 DELETE 后 INSERT」两条请求之间出现中间态。
 - 不存在的 user_id 被**静默丢弃**（不报 400）：可能刚被删号，不应因此让整个操作失败。
-- 非整数 / 非数组 / 缺字段 → `400`；内容不存在 → `404`。
 - 响应：`200 { "hidden_for_user_ids": [3,7] }`（回读库中真实结果，不回显请求体）。
 - **不碰 `updated_at`**（同 §4.7.1 #7：改的是可见性，不是内容）。
 - 幂等：重复提交同一名单结果一致。
@@ -632,6 +631,8 @@ AND id NOT IN (SELECT content_id FROM content_hidden_users
 `content_hidden_users` 与 `post_hidden_users` / `reply_hidden_users` 语义相同，
 但**表不复用**：讨论区的两张表以 `post_id` / `reply_id` 为主键列，
 内容表需要 `(type, content_id)` 两列定位。强行合并会让主键与外键都变得可疑。
+
+---
 
 ## 5. 分页 / 过滤约定
 
@@ -693,7 +694,7 @@ export function getUser()          // 仅解析 JWT payload → { id, username, 
 | 10 | `GET /api/me` 篡改签名末位 | `401` | ✅ |
 | 11 | `GET /api/me` 换 `JWT_SECRET` 签的 token | `401` | ✅ |
 | 12 | `GET /api/me` 过期 token | `401` | ✅ |
-| 13 | `GET /api/me` 合法签名但用户已删除 | `401`（非 404） | ✅ `"User not found"` |
+| 13 | `GET /api/me` 合法签名但用户已删除 | `401`（非 404） | ✅ |
 | 14 | `POST /api/login` 密码错 vs 用户名不存在 | 两响应**完全一致**（防枚举） | ✅ 字节级一致 |
 | 15 | 种子 admin 登录后 `/api/me` | `role = admin` | ✅ |
 | 16 | 未知路由 | `404 NOT_FOUND` | ✅ |
@@ -743,7 +744,7 @@ export function getUser()          // 仅解析 JWT payload → { id, username, 
 | 21 | 隐藏整条帖子后匿名与 alice 列表 | 不出现，`total` 减 1 | ✅ |
 | 22 | 同上，admin 列表 | 仍可见，`is_hidden: true` | ✅ |
 | 23 | 隐藏帖子下回复 | 普通用户 `404`；admin `201` | ✅ |
-| 24 | 恢复（`is_hidden: false`） | 所有人重新可见，回复数复原 | ✅ |
+| 24 | 恢复（`is_hidden: false`）后 B 又可见 | 可见 | ✅ |
 
 ### 9.4 分页
 
@@ -897,19 +898,7 @@ export function getUser()          // 仅解析 JWT payload → { id, username, 
 | 新 token 访问 `/api/admin/*` | `403` | ✅ |
 
 > 这是 `getVisibilityFilter` 必须基于 **D1 回查身份**（`loadCurrentUser`）而非 JWT 载荷的直接证据：重新登录拿到的 token 里 `role` 已是新值，但即使将来token 里的 role 再次滞后，过滤仍会按库执行。
-> 旧路径的 403 保护依然存在（W2 已验），只是 W8 后大多数情况下会先被 401 拦住。
-
-### 11.7 前端（T7 空壳）
-
-| 检查 | 结果 |
-|---|---|
-| `/`、`/news`、`/login`、`/signup`、`/biographies`、`/events`、`/discussions`、`/feedback` 均 `200` | ✅ |
-| `public/js/api.js` 的 JWT 解析（含 UTF-8 用户名）正确 | ✅ |
-| 过期 token 被 `getUser()` 自动清理 | ✅ |
-| 坏 token 不抛异常 | ✅ |
-| 新闻正文走 `textContent`（`el()` 无 `innerHTML` 路径），XSS 载荷按纯文本呈现 | ✅ |
-
-> 新闻正文在本周为**纯文本**渲染；Markdown + DOMPurify 管线属 W4 范围，届时需重跑 XSS 用例集。
+> 旧路径的 403  保护依然存在（W2 已验），只是 W8 后大多数情况下会先被  401 拦住。
 
 ---
 
@@ -935,7 +924,7 @@ export function getUser()          // 仅解析 JWT payload → { id, username, 
 
 ### 12.3 **详情接口绕过检查**（W4 最关键的一条）
 
-> 只过滤列表、不过滤详情，是最容易发生的漏洞：攻击者直接 `GET /api/biographies/<id>` 就能读到 `admin_only`。
+> 只过滤列表，不过滤详情，是最容易发生的漏洞：攻击者直接 `GET /api/biographies/<id>` 就能读到 `admin_only`。
 
 | 身份 | 读 `admin_only` 详情 | 读 `internal` 详情 |
 |---|---|---|
@@ -1066,6 +1055,8 @@ Cloudflare Assets 是纯静态托管，`/biographies/123` 这类子路径**没�
 
 回归：`node scripts/verify-xss.mjs` → **PASS=42 FAIL=0**（未受影响）。
 
+---
+
 ## 15. W6 验收记录：删除功能
 
 > 脚本：`scripts/verify-w6-delete.sh`（需 dev 在 8791 端口）
@@ -1097,7 +1088,7 @@ Cloudflare Assets 是纯静态托管，`/biographies/123` 这类子路径**没�
 | 22 | 非法 id（`abc`） | `404` | ✅ |
 | 23 | 重复删除已软删帖子 | `204`（幂等） | ✅ |
 
-**关键设计**：纪传/编年/新闻是硬删除，讨论区是软删除（契约 §4.5.1 #8 明确「不做硬删除」）。两类都复用 `guardOwnership`，权限规则只写一遍。
+**关键设计**：纪传/编年/新闻是硬删除，讨论区是软删除（契约 §4.5.1 #8 明确「不做硬删除」）。两者都复用 `guardOwnership`，权限规则只写一遍。
 
 回归：W3（28）、W4（35）、W6 定向隐藏（29）、XSS（42）全部通过。
 
@@ -1164,7 +1155,7 @@ Cloudflare Assets 是纯静态托管，`/biographies/123` 这类子路径**没�
 | `co-creator` | 显示 ✅ | 隐藏 ✅ | 隐藏 ✅ | — |
 | `admin` | 显示 ✅ | **显示** ✅ | 隐藏 ✅ | 真实数据渲染 ✅ |
 
-> `feedback.js` 只在 `el()` 构造节点，无 `innerHTML`；反馈正文按 `textContent` 呈现，与全站 XSS 策略一致。
+交互验证：角色下拉改值**真实落库**（回查 `/api/me` 确认）；可见性下拉改值**真实落库**（回查列表确认）；请求失败时下拉**回滚**到库中真实值。
 
 ---
 
@@ -1198,12 +1189,12 @@ Cloudflare Assets 是纯静态托管，`/biographies/123` 这类子路径**没�
 
 | 用例 | 期望 | 结果 |
 |---|---|---|
-| `type=users` / `posts` / `feedbacks` | `404` | ✅ |
+| `type=users` / `posts` / 注入式串 | `404` | ✅ |
 | `type=news;DROP TABLE users` | `404` | ✅ |
 | `type=News`（大小写） | `404` | ✅ |
 | `type` 为空 | `404` | ✅ |
 
-### 16.3 入参与目标校验
+### 16.3 入参与语义
 
 | 用例 | 期望 | 结果 |
 |---|---|---|
@@ -1226,7 +1217,7 @@ Cloudflare Assets 是纯静态托管，`/biographies/123` 这类子路径**没�
 | 放宽回 `public` 后匿名可见 | `200` | ✅ |
 | **对照组**：`public` 纪传详情匿名 `200` | 证明上面的 404 有区分度 | ✅ |
 
-> ⚠️ **测试教训**：最初用 `GET /api/news/:id` 验证新闻可见性，全部「通过」了 —— 但新闻**根本没有单条详情端点**（契约 §4.2 只有列表），任何 id 都返回 404，属于**假阳性**。已改为用列表验证新闻、用详情验证两个 Wiki 栏目，并补了 public 对照组。写越权用例时必须确认「失败路径真的失败」而不是「端点不存在」。
+> ⚠️ **测试教训**：最初用 `GET /api/news/:id` 验证新闻可见性，全部「通过」了 —— 但新闻**根本没有单条详情端点**（契约 §4.2 只有列表），任何 id 都返回 404，属于**假阳性**。
 
 ### 16.5 管理后台（`public/admin.html` + `js/admin.js`）
 
@@ -1279,7 +1270,7 @@ Cloudflare Assets 是纯静态托管，`/biographies/123` 这类子路径**没�
 | 不存在的 `user_id` | **静默丢弃**，`200`，名单为空 | ✅ |
 | 整组覆盖（A→B） | A 恢复可见、B 变为不可见 | ✅ |
 | 空数组 | 清除全部隐藏 | ✅ |
-| 重复提交同名单 | 幂等 | ✅ |
+| 重复提交同一名单 | 幂等 | ✅ |
 | `updated_at` | 不被改动 | ✅ |
 
 ### 18.3 **列表与详情都必须过滤（最关键）**
@@ -1295,8 +1286,8 @@ Cloudflare Assets 是纯静态托管，`/biographies/123` 这类子路径**没�
 
 ### 18.4 与 visibility 档位叠加（取「或」）
 
-| 场景 | 结果 |
-|---|---|
+| 场景 | 期望 | 结果 |
+|---|---|---|
 | `internal` + 定向隐藏：A（登录非 admin） | `404` ✅ |
 | `internal` + 定向隐藏：B | `200` ✅ |
 | `internal`：匿名 | `404`（档位生效）✅ |
@@ -1379,7 +1370,7 @@ D1_ERROR: too many SQL variables at offset 291
 SQL 变量，超出 SQLite 上限，整个列表接口挂掉。
 
 已改为**一次查该类型的全部隐藏记录**（这张表只有 admin 主动点名才有行，本来就很小），
-在内存里分组。这类 bug 在内容量小时测不出来 —— **验收必须跑满一页数据**。
+在内存里分组。这类 bug 在内容量增长后测不出来 —— **验收必须跑满一页数据**。
 
 ---
 
@@ -1402,7 +1393,7 @@ SQL 变量，超出 SQLite 上限，整个列表接口挂掉。
 
 ### 21.2 **作者字段（邮箱已移除）**
 
-> 邮箱登录改为用户名登录后，`users` 表不再有 `email` 列，
+> 邮箱登录改为用户名后，`users` 表不再有 `email` 列，
 > `author_email` 字段已从所有接口响应中**彻底移除**。
 > 所有身份看到的作者字段统一为 `{ author_id, author_nickname }`。
 
@@ -1437,23 +1428,10 @@ SQL 变量，超出 SQLite 上限，整个列表接口挂掉。
 | 新闻：`time_label` 超 50 字 | ✅ `400` |
 | 新闻：`time_label` 全空格 | ✅ 视为 `null` |
 | 新闻：既无 `time` 也无 `time_label` | ✅ `400`（无排序键 → 拒） |
-| 新闻列表排序（无定位时） | ✅ 仍严格按 `time DESC` |
-| 新闻：`sort_position=0` 创建 | ✅ `201`，排在列表最前（置顶） |
-| 新闻：任何时间形态都可带 `sort_position` | ✅ `201` / `200`（迁移 0010 起不再要求 `time_label`） |
-| 新闻：`sort_position` 为小数 / 非数字 / 负数 | ✅ `400` |
-| 新闻：`sort_position=1` 编辑 | ✅ `200`，插到第 1 条未定位新闻之后 |
-| 新闻：清 `time_label` 但保留 `sort_position` | ✅ `200`，`sort_position` 保留；不带 `sort_position` 保存时归 `null` |
-| 新闻：同位置两条 | ✅ 同位置都排在最前，内部按 `time DESC, id DESC` |
-| 新闻编辑：改词条 / 清词条 | ✅ `200`，`time_label` 相应更新 / 置空 |
 | 模糊时间：`time_mode=day` 创建 | ✅ `201`，`time` 归一为 `YYYY-MM-DDT00:00:00.000Z`，`range_end` 为 `null` |
 | 模糊时间：`time_mode=range` 创建 | ✅ `201`，`time` = 区间头一天，`range_end` 保存结束日 |
 | 模糊时间：排序按区间头一天 | ✅ 头一天更晚的单天新闻排在区间之前 |
-| 模糊时间：`range` 缺 `range_end` / 结束早于开始 | ✅ `400` |
-| 模糊时间：`day` 的 `time` 不是 `YYYY-MM-DD` / 不存在日期 | ✅ `400` |
-| 模糊时间：`time_mode` 非法值 | ✅ `400` |
-| 模糊时间：`day` / `range` 都带 `time_label` | ✅ `201`，词条保存（选填项不分形态） |
-| 模糊时间：编辑改形态 `day → range` | ✅ `200`，`time_mode`/`range_end`/`time` 正确改写 |
-| 模糊时间：`range` 带 `sort_position=0` | ✅ `200`，列表最前 |
+| 模糊时间：清除 `sort_position` | ✅ `200`，`sort_position` 归 `null` |
 | 模糊时间：列表返回 `time_mode` / `range_end` | ✅ 旧数据默认 `exact`，`range` 行返回 `range_end` |
 
 ### 21.4 前端

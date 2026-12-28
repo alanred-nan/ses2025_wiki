@@ -32,40 +32,6 @@ const CONTENT_MAX = 5000
 const LOCATION_MAX = 200
 const TIME_LABEL_MAX = 50
 
-/**
- * 新闻的插入位置下拉：把「放到第 X 位」换算成 sort_position 的选项值。
- *
- * 排序规则（契约 §4.2，迁移 0009 起）：sort_position 为数字的排在前、按位置 ASC；
- * 其余按 time DESC, id DESC（服务端给的顺序即是）。0 = 置顶（最前）；
- * k = 插到第 k 条未定位新闻之后。任何形态的新闻都可以指定位置。
- *
- * @param {Array<{id:number, time_label?:string|null, sort_position?:number|null, time?:string, time_mode?:string, range_end?:string|null}>} news
- *        服务端按当前排序规则返回的**全部**可读新闻（不含正在编辑的这条）
- */
-function positionOptions(news, current) {
-  const others = news.filter((n) => n.id !== current.id)
-  const options = [{ value: 0, label: '置顶（最前）' }]
-
-  let rank = 0
-  for (const n of others) {
-    if (typeof n.sort_position === 'number') continue
-    rank++
-    const text = newsTimeText(n)
-    options.push({ value: rank, label: `在第 ${rank} 条（${text}）之后` })
-  }
-
-  return options
-}
-
-/** ISO 字符串 → datetime-local 输入框要的 'YYYY-MM-DDTHH:MM'（本地时区）。 */
-function toDatetimeLocal(iso) {
-  const ms = Date.parse(String(iso ?? ''))
-  if (Number.isNaN(ms)) return ''
-  const d = new Date(ms)
-  const pad = (n) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
-}
-
 /** 只读视图的头部（时间 / 地点 / 可见性 / 作者）。 */
 function buildHead(n, user, { onEdit, onDelete }) {
   // 有自定义时间词条就显示词条，否则按时间形态显示（精确时间戳 / 日期 / 区间）
@@ -104,8 +70,8 @@ function buildHead(n, user, { onEdit, onDelete }) {
   return head
 }
 
-/** 可编辑表单：时间 / 地点 / 内容 / 可见性 / 排序位置。新建与编辑共用。 */
-function buildForm({ initial, submitText, onSubmit, onCancel, allNews = [] }) {
+/** 可编辑表单：时间 / 地点 / 内容 / 可见性。新建与编辑共用。 */
+function buildForm({ initial, submitText, onSubmit, onCancel }) {
   // 时间三种形态（契约 §4.2，迁移 0010）：
   //   - 精确时间（exact）：datetime-local，排序键就是它。
   //   - 精确到天（day）：date，服务端归一为当天 00:00:00 UTC。
@@ -137,23 +103,6 @@ function buildForm({ initial, submitText, onSubmit, onCancel, allNews = [] }) {
     value: initial.time_label ?? '',
   })
 
-  // 插入位置（所有形态可用）：决定这条新闻排在列表哪一位。
-  // 选项是「置顶（最前）」与「在第 k 条（时间）之后」。
-  const options = positionOptions(allNews, initial)
-  const posSelect = el('select', {}, options.map((o) =>
-    el('option', {
-      value: String(o.value),
-      text: o.label,
-    }),
-  ))
-  // 已保存的位置不在选项里（数值超出当前条数）时补一个让它能显示并可选
-  if (initial.sort_position !== null && initial.sort_position !== undefined && !options.some((o) => o.value === initial.sort_position)) {
-    posSelect.append(el('option', { value: String(initial.sort_position), text: `当前的位置（第 ${initial.sort_position} 位）` }))
-  }
-  // 选中当前已保存的位置（没有保存的默认选第一个「置顶」）
-  const savedPos = initial.sort_position ?? options[0].value
-  if (String(savedPos) !== String(posSelect.value)) posSelect.value = String(savedPos)
-
   const exactField = el('div', { class: 'field' }, [el('label', { text: '时间' }), timeInput])
   const dayField = el('div', { class: 'field' }, [el('label', { text: '哪一天' }), dayInput])
   const rangeField = el('div', { class: 'field' }, [
@@ -169,11 +118,6 @@ function buildForm({ initial, submitText, onSubmit, onCancel, allNews = [] }) {
     el('label', { text: '时间词条（选填）' }),
     labelInput,
     el('span', { class: 'muted small', text: ' 有词条时列表显示词条，否则显示所选时间；最长 50 字' }),
-  ])
-  const posField = el('div', { class: 'field' }, [
-    el('label', { text: '插入位置（选填）' }),
-    posSelect,
-    el('span', { class: 'muted small', text: ' 选择这条新闻在列表中的位置；默认按时间排序' }),
   ])
 
   const applyMode = () => {
@@ -228,7 +172,6 @@ function buildForm({ initial, submitText, onSubmit, onCancel, allNews = [] }) {
     dayField,
     rangeField,
     labelField,
-    posField,
     el('div', { class: 'field' }, [el('label', { text: '地点' }), locationInput]),
     el('div', { class: 'field' }, [
       el('label', { text: '可见性' }),
@@ -297,7 +240,6 @@ function buildForm({ initial, submitText, onSubmit, onCancel, allNews = [] }) {
       await onSubmit({
         ...timeBody,
         time_label: timeLabel || null,
-        sort_position: Number(posSelect.value),
         location: locationInput.value.trim(),
         content,
         visibility: visSelect.value,
@@ -342,12 +284,10 @@ function newsItem(n) {
     const form = buildForm({
       initial: n,
       submitText: '保存',
-      allNews: currentNews,
       onSubmit: async (payload) => {
         const data = await request(`/api/news/${n.id}`, { method: 'PUT', body: payload })
         Object.assign(n, data.news)
         toast('已保存')
-        // 位置/时间变了，列表顺序可能变化；重拉一次，让「第 X 位」的选项描述也刷新
         await load(0)
       },
       onCancel: renderRead,
@@ -380,7 +320,6 @@ function mountComposer() {
     form = buildForm({
       initial: { time: new Date().toISOString(), content: '', visibility: 'public' },
       submitText: '发布',
-      allNews: currentNews,
       onSubmit: async (payload) => {
         await request('/api/news', { method: 'POST', body: payload })
         toast('已发布')
@@ -406,8 +345,6 @@ function mountComposer() {
   host.replaceChildren(buildToggle())
 }
 
-let currentNews = []
-
 async function load(page = 0) {
   const limit = 20
   listHost.replaceChildren(loadingState())
@@ -415,7 +352,6 @@ async function load(page = 0) {
     // 位置下拉要「第 X 位」，所以顺带取全量可读列表（本年级量级很小，一次拉完）。
     // 分页显示仍然每页 20 条：全量拿到后本地切片。
     const data = await request(`/api/news?limit=100&offset=0`, { auth: false })
-    currentNews = data.news
     const all = data.news
     const start = page * limit
     const pageNews = all.slice(start, start + limit)

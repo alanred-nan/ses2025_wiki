@@ -110,7 +110,6 @@ const toNews = (row, viewer) => ({
   time_mode: row.time_mode ?? 'exact',
   range_end: row.range_end ?? null,
   time_label: row.time_label ?? null,
-  sort_position: row.sort_position ?? null,
   location: row.location,
   content: row.content,
   ...authorFieldsOf(row, viewer),
@@ -167,42 +166,28 @@ newsRoutes.get('/news', async (c) => {
     .bind(...whereParams)
     .first()
 
-  // 排序规则（契约 §4.2，迁移 0008 起）：
-  //   先把按旧规则排好的列表（time DESC, id DESC）读出来；
-  //   sort_position = k 表示「插到第 k 条未定位新闻之后」（k = 未定位新闻的序号，
-  //   取 0 表示置顶），所以最终顺序 = 未定位新闻里第 k 条之后夹着那条定位新闻。
-  //   这样「插入位置」下拉里的「在第 k 条（…）之后」与实际落点严格一致；
-  //   定位值大于末尾的自动落到列表最后。
-  //   仍分两次查询是为了让 LIMIT/OFFSET 作用在**最终顺序**上。
+  // 排序规则：按新闻时间倒序，同一时间按 id 倒序。
   const allRows = await c.env.DB.prepare(
-    `SELECT n.id, n.time, n.time_mode, n.range_end, n.time_label, n.sort_position, n.location,
+    `SELECT n.id, n.time, n.time_mode, n.range_end, n.time_label, n.location,
             n.content, n.author_id, u.username AS author_username, u.nickname AS author_nickname,
             n.visibility, n.created_at
        FROM news_events n
        JOIN users u ON u.id = n.author_id
       WHERE ${whereSql}
-      ORDER BY n.time DESC, n.id DESC`,
+      ORDER BY n.time DESC, n.id DESC
+      LIMIT ? OFFSET ?`,
   )
-    .bind(...whereParams)
+    .bind(...whereParams, limit, offset)
     .all()
-
-  const timed = allRows.results.filter((r) => typeof r.sort_position === 'number')
-  const unpositioned = allRows.results.filter((r) => typeof r.sort_position !== 'number')
-  const ordered = [...unpositioned]
-  for (const r of timed.sort((a, b) => a.sort_position - b.sort_position)) {
-    const k = Math.max(0, Math.min(r.sort_position, unpositioned.length))
-    ordered.splice(k, 0, r)
-  }
-  const results = ordered.slice(offset, offset + limit)
 
   // admin 额外拿到隐藏名单，管理页才能展示与编辑（契约 §4.8）
   let hiddenMap = new Map()
-  if (normalizeRole(user?.role) === 'admin' && results.length > 0) {
+  if (normalizeRole(user?.role) === 'admin' && allRows.results.length > 0) {
     hiddenMap = await loadHiddenUsers(c.env, 'news')
   }
 
   return c.json({
-    news: results.map((row) =>
+    news: allRows.results.map((row) =>
       normalizeRole(user?.role) === 'admin'
         ? { ...toNews(row, user), hidden_for_user_ids: hiddenMap.get(row.id) ?? [] }
         : toNews(row, user),
@@ -238,9 +223,13 @@ newsRoutes.get('/news', async (c) => {
  * 兼容旧调用：不传 time_mode 时按 exact 处理；只传 time_label 不传 time 时按旧行为
  * 用录入时间兜底（排序键），以便旧客户端/脚本仍能工作。
  *
- * @returns {{time:string, time_mode:string, range_end:string|null, time_label:string|null, sort_position:number|null, content:string, location:string|null, visibility:string} | {error:string}}
+ * @returns {{time:string, time_mode:string, range_end:string|null, time_label:string|null, content:string, location:string|null, visibility:string} | {error:string}}
  */
 function readNewsBody(body) {
+  if (Object.prototype.hasOwnProperty.call(body, 'sort_position')) {
+    return { error: 'sort_position is no longer supported' }
+  }
+
   // time_mode（可选，缺省 exact）
   let timeMode = 'exact'
   if (body.time_mode !== undefined && body.time_mode !== null && body.time_mode !== '') {
@@ -291,18 +280,6 @@ function readNewsBody(body) {
     }
   }
 
-  // sort_position（可选）：插入位置，**所有形态都可以指定**（不再只限词条新闻）。
-  //   null/缺省 → 按默认排序（time DESC）；
-  //   0 = 置顶（插到第 0 条未定位新闻之前）；正整数 k = 插到第 k 条未定位新闻之后。
-  let sortPosition = null
-  if (body.sort_position !== undefined && body.sort_position !== null && body.sort_position !== '') {
-    const rawPos = typeof body.sort_position === 'string' ? Number(body.sort_position) : body.sort_position
-    if (typeof rawPos !== 'number' || !Number.isInteger(rawPos) || rawPos < 0) {
-      return { error: 'sort_position must be a non-negative integer' }
-    }
-    sortPosition = rawPos
-  }
-
   if (typeof body.content !== 'string') {
     return { error: 'content must be a string' }
   }
@@ -339,7 +316,6 @@ function readNewsBody(body) {
     time_mode: timeMode,
     range_end: rangeEnd,
     time_label: timeLabel,
-    sort_position: sortPosition,
     content,
     location,
     visibility,
@@ -363,15 +339,15 @@ newsRoutes.post('/news', requireAuth, async (c) => {
 
   const parsed = readNewsBody(body)
   if (parsed.error) return validationError(c, parsed.error)
-  const { time, time_mode, range_end, time_label, sort_position, content, location, visibility } = parsed
+  const { time, time_mode, range_end, time_label, content, location, visibility } = parsed
 
   // author_id 只取服务端回查到的 id —— body 里的 author_id 被彻底忽略（契约 §4.2）
   const row = await c.env.DB.prepare(
-    `INSERT INTO news_events (time, time_mode, range_end, time_label, sort_position, location, content, author_id, visibility)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-     RETURNING id, time, time_mode, range_end, time_label, sort_position, location, content, author_id, visibility, created_at`,
+    `INSERT INTO news_events (time, time_mode, range_end, time_label, location, content, author_id, visibility)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     RETURNING id, time, time_mode, range_end, time_label, location, content, author_id, visibility, created_at`,
   )
-    .bind(time, time_mode, range_end, time_label, sort_position, location, content, user.id, visibility)
+    .bind(time, time_mode, range_end, time_label, location, content, user.id, visibility)
     .first()
 
   // POST 是本人刚建自己的内容，viewer 传 user（本人会拿到自己的展示名）
@@ -408,7 +384,7 @@ newsRoutes.put('/news/:id', requireAuth, async (c) => {
 
   const parsed = readNewsBody(body)
   if (parsed.error) return validationError(c, parsed.error)
-  const { time, time_mode, range_end, time_label, sort_position, content, location, visibility } = parsed
+  const { time, time_mode, range_end, time_label, content, location, visibility } = parsed
 
   // 快照（W8）：存一份**旧内容**，补上「后写覆盖丢内容」。
   // 必须自己回查完整行 —— guard.row 只含 id / author_id / visibility。
@@ -418,16 +394,16 @@ newsRoutes.put('/news/:id', requireAuth, async (c) => {
   // news_events 表没有 updated_at 列，所以编辑后没有额外时间戳。
   await c.env.DB.prepare(
     `UPDATE news_events
-        SET time = ?, time_mode = ?, range_end = ?, time_label = ?, sort_position = ?,
+        SET time = ?, time_mode = ?, range_end = ?, time_label = ?,
             location = ?, content = ?, visibility = ?
       WHERE id = ?`,
   )
-    .bind(time, time_mode, range_end, time_label, sort_position, location, content, visibility, id)
+    .bind(time, time_mode, range_end, time_label, location, content, visibility, id)
     .run()
 
   // 回读一次，保证响应反映库中事实（不靠拼请求体）
   const row = await c.env.DB.prepare(
-    `SELECT n.id, n.time, n.time_mode, n.range_end, n.time_label, n.sort_position, n.location,
+    `SELECT n.id, n.time, n.time_mode, n.range_end, n.time_label, n.location,
             n.content, n.author_id, u.username AS author_username, u.nickname AS author_nickname,
             n.visibility, n.created_at
        FROM news_events n JOIN users u ON u.id = n.author_id

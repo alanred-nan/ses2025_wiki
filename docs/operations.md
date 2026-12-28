@@ -91,6 +91,15 @@ npm run db:migrate:remote
 > **迁移 0010 会重建 `news_events` 表**：加上 `time_mode`（`exact`/`day`/`range`，默认 `exact`）与 `range_end`（可空），
 > 并把已有的 `time_label` / `sort_position` 原样保留；旧数据全部记为 `exact`，无需数据处理，但**依然会 DROP 旧表**，
 > 执行前照例 `npm run db:export` 备份。
+> **迁移 0011 会重建 `news_events` 表**：删除 `sort_position`（排序位置功能下线），表结构对齐 `schema.sql`。
+> 它采用「先 stage 再重建」的两段式，只引用两种源结构共有的列，因此能同时处理：
+>   · 正常的 0010 结构（有 `time_mode`）；
+>   · **线上遗留结构**（2026-12 事故：`news_events` 被迁移流程之外的手工 SQL 改写过，
+>     没有 `time_mode`、`range_end NOT NULL`、`time` 是日期串、带 `sort_position`）——
+>     直接跑旧版 0011 会报 `no such column: time_mode`。
+> 遗留数据的映射：`range_end = time` → `time_mode='day'`；`range_end ≠ time` → `'range'`；
+> `time` 是 10 位日期串 → 补成 `YYYY-MM-DDT00:00:00.000Z`；`sort_position` 直接丢弃。
+> 本地可复现演练：`npm run verify:migration:0011`（建库 → 造遗留结构 → 跑真实迁移 → 校验）。
 > **任何改了 `src/news.js` 字段的版本，部署前务必先跑 `npm run db:migrate:remote`** ——
 > 少了新列，接口会在 SQL 层直接报错，前端就表现为满屏「加载失败：Server error」。
 

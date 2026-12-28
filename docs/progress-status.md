@@ -26,7 +26,7 @@
 
 **后续补齐：新闻内联编辑（此前只能发和删）、编辑器预览样式修复、邮箱登录改为用户名登录（移除 email/author_email），新闻时间支持精确 / 单天 / 区间三种形态，时间词条成为每种形态的选填项。`verify-username-time-label.mjs` 110 条全绿。**
 
-**模糊时间（迁移 0010）：`time_mode`（`exact` / `day` / `range`）+ `range_end`；`range` 按**区间头一天**排序；`time_label` 在所有形态下都是选填项；`sort_position` 适用于所有形态。**
+**模糊时间（迁移 0010）：`time_mode`（`exact` / `day` / `range`）+ `range_end`；`range` 按**区间头一天**排序；`time_label` 在所有形态下都是选填项。新闻统一按 `time DESC, id DESC` 排序。**
 
 ### 1.1 变更记录（相对首次快照）
 
@@ -223,7 +223,7 @@ ses2025_wiki/
 ├── scripts/
 │   ├── seed-admin.mjs         ✅ T6
 │   ├── verify-w3-news.sh      ✅ W3 验收（28 条）
-│   ├── verify-w4-wiki.sh      ✅ W4 越权验收（35 条）
+│   ├── verify-w4-wiki.sh      ✅ W4 越权验收
 │   ├── verify-w7-feedback.sh  ✅ W7 反馈验收（45 条）
 │   ├── verify-w7-visibility.sh ✅ W7 可见性验收（43 条）
 │   ├── verify-hidden-users.sh ✅ 内容定向隐藏验收（36 条）

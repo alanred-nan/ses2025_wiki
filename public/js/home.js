@@ -33,31 +33,6 @@ const TIME_LABEL_MAX = 50
 // 列表
 // ---------------------------------------------------------------------------
 
-/**
- * 新闻的插入位置下拉：把「放到第 X 位」换算成 sort_position 的选项值。
- * 排序规则（契约 §4.2，迁移 0009 起）：
- *   sort_position 为数字的排在前、按位置 ASC；其余按 time DESC, id DESC。
- *   0 = 置顶（最前）；k = 插到第 k 条未定位新闻之后。
- *   任何形态的新闻都可以指定位置（不再只限词条新闻）。
- *
- * @param {Array<{id?:number, time_label?:string|null, sort_position?:number|null, time?:string, time_mode?:string, range_end?:string|null}>} news
- */
-function positionOptions(news) {
-  const options = [{ value: 0, label: '置顶（最前）' }]
-
-  let rank = 0
-  for (const n of news) {
-    if (typeof n.sort_position === 'number') continue
-    rank++
-    const text = newsTimeText(n)
-    options.push({ value: rank, label: `在第 ${rank} 条（${text}）之后` })
-  }
-
-  return options
-}
-
-let currentNews = []
-
 function newsItem(n) {
   // 有自定义时间词条就显示词条，没有就按时间形态显示（精确时间戳 / 日期 / 区间）
   const head = el('div', { class: 'item-head' }, [
@@ -76,10 +51,8 @@ function newsItem(n) {
 async function loadNews() {
   listHost.replaceChildren(loadingState())
   try {
-    // 一次取全量可读列表（本年级量级很小）：既用于列表显示，也用于位置下拉的选项。
+    // 一次取全量可读列表（本年级量级很小）：用于首页最近新闻显示。
     const data = await request('/api/news?limit=100', { auth: false })
-    currentNews = data.news
-    fillPositions()
     if (data.news.length === 0) {
       listHost.replaceChildren(
         emptyState('暂无内容', getUser() ? { href: '#quick-post-form', label: '去发布第一条新闻' } : null),
@@ -95,9 +68,6 @@ async function loadNews() {
 // ---------------------------------------------------------------------------
 // 快速发布（仅 co-creator+ 显示；显示与否只是 UI，服务端仍会校验）
 // ---------------------------------------------------------------------------
-
-/** 位置下拉的填充器：列表加载完后由 loadNews() 调用。 */
-let fillPositions = () => {}
 
 function renderQuickPost() {
   const user = getUser()
@@ -147,33 +117,6 @@ function renderQuickPost() {
     timeLabelInput,
     el('span', { class: 'muted small', text: ' 有词条时列表显示词条，否则显示所选时间；最长 50 字' }),
   ])
-  // 插入位置（所有形态可用）：决定这条新闻排在列表第几位。
-  // 选项由当前列表生成（见 positionOptions），列表加载后填充。
-  const posSelect = el('select', {})
-  const posField = el('div', { class: 'field' }, [
-    el('label', { text: '插入位置（选填）' }),
-    posSelect,
-    el('span', { class: 'muted small', text: ' 选择这条新闻在列表中的位置；默认按时间排序' }),
-  ])
-  // 列表加载完之后把真实选项填进位置下拉（不显示正在发布的这条）
-  fillPositions = () => {
-    const keep = posSelect.value
-    const options = positionOptions(currentNews)
-    posSelect.replaceChildren(
-      ...options.map((o) => el('option', { value: String(o.value), text: o.label })),
-    )
-    if (keep && options.some((o) => String(o.value) === keep)) posSelect.value = keep
-  }
-  if (currentNews.length > 0) fillPositions()
-
-  const applyMode = () => {
-    const mode = modeSelect.value
-    exactField.hidden = mode !== 'exact'
-    dayField.hidden = mode !== 'day'
-    rangeField.hidden = mode !== 'range'
-  }
-  modeSelect.addEventListener('change', applyMode)
-
   const locInput = el('input', { type: 'text', placeholder: '地点（可留空）', maxlength: String(LOCATION_MAX) })
   const contentInput = el('textarea', { rows: '4', placeholder: '发生了什么？', maxlength: String(CONTENT_MAX) })
   const visSelect = el('select', {}, [
@@ -203,7 +146,6 @@ function renderQuickPost() {
     dayField,
     rangeField,
     labelField,
-    posField,
     el('div', { class: 'field' }, [el('label', { text: '地点' }), locInput]),
     el('div', { class: 'field' }, [
       el('label', { text: '内容' }),
@@ -214,6 +156,14 @@ function renderQuickPost() {
     el('div', { class: 'field' }, [el('label', { text: '可见性' }), visSelect]),
     submit,
   ])
+
+  const applyMode = () => {
+    const mode = modeSelect.value
+    exactField.hidden = mode !== 'exact'
+    dayField.hidden = mode !== 'day'
+    rangeField.hidden = mode !== 'range'
+  }
+  modeSelect.addEventListener('change', applyMode)
 
   applyMode()
 
@@ -284,8 +234,6 @@ function renderQuickPost() {
         body: {
           ...timeBody,
           time_label: timeLabel || null,
-          // 所有形态都可以带插入位置；默认选第一项「置顶（最前）」
-          sort_position: Number(posSelect.value),
           location: locInput.value.trim(),
           content,
           visibility: visSelect.value,

@@ -34,7 +34,8 @@
     "verify:admin-quota": "bash scripts/verify-admin-quota.sh",
     "verify:quota-ui": "node scripts/verify-quota-ui.mjs",
     "verify:username": "node scripts/verify-username-time-label.mjs",
-    "verify:pages": "node scripts/verify-frontend-pages.mjs"
+    "verify:pages": "node scripts/verify-frontend-pages.mjs",
+    "verify:migration:0011": "node scripts/test-migration-0011.mjs"
   },
   "dependencies": {
     "dompurify": "3.5.1",
@@ -43,7 +44,7 @@
   },
   "devDependencies": {
     "jsdom": "31.0.1",
-    "wrangler": "4.171.0"
+    "wrangler": "^4.171.0"
   },
   "allowScripts": {
     "esbuild@0.28.2": true,

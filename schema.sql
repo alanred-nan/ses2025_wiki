@@ -65,10 +65,8 @@ CREATE TABLE IF NOT EXISTS news_events (
   time_mode     TEXT NOT NULL DEFAULT 'exact'  -- 时间形态（迁移 0010）：exact 精确时间 / day 精确到天 / range 时间区间
                 CHECK (time_mode IN ('exact','day','range')),
   range_end     TEXT,                          -- 仅 range 模式：区间结束日 'YYYY-MM-DD'；其余模式 NULL
-  time_label    TEXT,                          -- 显示用时间词条（如「2019年春」），选填、可空；非空时优先显示
-                CHECK (time_label IS NULL OR length(time_label) BETWEEN 1 AND 50),
-  sort_position INTEGER,                       -- 插入位置（迁移 0008/0009）：NULL=按 time DESC；0=置顶；k=插到第 k 条未定位新闻之后
-                CHECK (sort_position IS NULL OR sort_position >= 0),
+  time_label    TEXT CHECK (time_label IS NULL OR length(time_label) BETWEEN 1 AND 50),
+                -- 显示用时间词条（如「2019年春」），选填、可空；非空时优先显示
   location      TEXT,                          -- 可空
   content       TEXT NOT NULL,
   author_id     INTEGER NOT NULL REFERENCES users(id),
