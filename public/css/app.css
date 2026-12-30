@@ -91,6 +91,9 @@ h2 { font-size: 19px; margin: 28px 0 12px; }
   padding: 16px;
 }
 
+/* 纪传页外链（V1.4） */
+.ext-link-row { margin: -6px 0 12px; }
+
 /* 鸣谢（V1.3）：无框 muted 小字，紧跟副标题 */
 .thanks { font-size: 13px; margin: -4px 0 8px; }
 

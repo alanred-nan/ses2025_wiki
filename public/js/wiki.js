@@ -58,6 +58,17 @@ function go(path) {
 // ---------------------------------------------------------------------------
 
 async function renderList() {
+  // V1.4：纪传页顶部加外链 —— 详细的纪传在独立站 ses2025_wiki.bkyjx.top
+  const externalLink = kind === 'biographies'
+    ? el('a', {
+        class: 'muted small',
+        href: 'https://ses2025_wiki.bkyjx.top',
+        target: '_blank',
+        rel: 'noopener noreferrer',
+        text: '详细纪传 → ses2025_wiki.bkyjx.top',
+      })
+    : null
+
   root.replaceChildren(
     el('div', { class: 'list-head' }, [
       el('h1', { text: cfg.label }),
@@ -65,6 +76,7 @@ async function renderList() {
         ? el('a', { class: 'btn', href: `/${cfg.path}?new=1`, text: `新建${cfg.label}` })
         : el('span', {}),
     ]),
+    ...(externalLink ? [el('p', { class: 'ext-link-row' }, [externalLink])] : []),
     loadingState(),
   )
 
