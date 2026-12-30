@@ -384,7 +384,7 @@ async function load() {
     // 分页
     const totalPages = Math.max(1, Math.ceil(data.total / PAGE_LIMIT))
     if (totalPages > 1) {
-      const pager = el('div', { class: 'item-head', style: 'justify-content:center;margin-top:8px' })
+      const pager = el('div', { class: 'item-head pager-span', style: 'justify-content:center;margin-top:8px' })
       const prev = el('button', { class: 'btn btn-ghost', type: 'button', text: '上一页' })
       const next = el('button', { class: 'btn btn-ghost', type: 'button', text: '下一页' })
       prev.disabled = page <= 0

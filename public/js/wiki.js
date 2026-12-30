@@ -87,7 +87,7 @@ async function renderList() {
         el('div', { class: 'muted small', text: `更新于 ${formatTime(doc.updated_at)} · ${doc.author_nickname}` }),
       ]),
     )
-    listHost.replaceWith(el('div', { class: 'list' }, nodes))
+    listHost.replaceWith(el('div', { class: 'list list-cols' }, nodes))
   } catch (err) {
     listHost.replaceWith(el('p', { class: 'muted', text: `加载失败：${err.message}` }))
   }

@@ -171,6 +171,19 @@ textarea[aria-invalid='true'] {
 /* ------------------------------------------------------------------ 列表 */
 
 .list { display: flex; flex-direction: column; gap: 12px; }
+/* 两列式列表（V1.2）：用户管理 / 讨论 / 纪传&编年；窄屏回退单列 */
+.list-cols {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+.list-cols .item { margin: 0; }
+/* 分页条横跨两列 */
+.list-cols .pager-span { grid-column: 1 / -1; }
+@media (max-width: 760px) {
+  .list-cols { grid-template-columns: 1fr; }
+}
 .item {
   background: var(--surface);
   border: 1px solid var(--line);
