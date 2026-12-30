@@ -91,14 +91,6 @@ h2 { font-size: 19px; margin: 28px 0 12px; }
   padding: 16px;
 }
 
-/* 鸣谢框（V1.2）：主页顶部，低调但不埋没 */
-.thanks-box {
-  margin: 16px 0 8px;
-  font-size: 14px;
-  color: var(--muted);
-  border-style: dashed;
-}
-
 /* ------------------------------------------------------------------ 按钮 */
 
 .btn {
