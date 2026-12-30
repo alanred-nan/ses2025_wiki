@@ -253,8 +253,11 @@ export function formatDay(iso) {
  *
  * @param {{time?:string, time_mode?:string, range_end?:string|null, time_label?:string|null}} n
  */
-export function newsTimeText(n) {
-  if (n.time_label) return n.time_label
+/**
+ * 日期部分（词条之后追加）：exact → 本地时间戳；day → 'YYYY-MM-DD'；
+ * range → '起 ~ 止'。
+ */
+function newsDateText(n) {
   if (n.time_mode === 'day') return formatDay(n.time)
   if (n.time_mode === 'range') {
     const start = formatDay(n.time)
@@ -262,6 +265,15 @@ export function newsTimeText(n) {
     return end && end !== start ? `${start} ~ ${end}` : start
   }
   return formatTime(n.time)
+}
+
+/**
+ * V1.1.2：有词条时**同时**显示词条与日期（此前只显示词条，日期被吞掉）。
+ */
+export function newsTimeText(n) {
+  const date = newsDateText(n)
+  if (n.time_label) return date ? `${n.time_label} · ${date}` : n.time_label
+  return date
 }
 
 // ---------------------------------------------------------------------------

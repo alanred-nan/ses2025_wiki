@@ -118,7 +118,7 @@ function buildForm({ initial, submitText, onSubmit, onCancel }) {
   const labelField = el('div', { class: 'field' }, [
     el('label', { text: '时间词条（选填）' }),
     labelInput,
-    el('span', { class: 'muted small', text: ' 有词条时列表显示词条，否则显示所选时间；最长 50 字' }),
+    el('span', { class: 'muted small', text: ' 词条与日期会同时显示；最长 50 字' }),
   ])
 
   const applyMode = () => {
