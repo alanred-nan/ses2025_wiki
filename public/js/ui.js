@@ -250,6 +250,24 @@ export function nowDatetimeLocal() {
 }
 
 /**
+ * ISO 字符串 → datetime-local 输入框要的 'YYYY-MM-DDTHH:MM'（**本地时区**）。
+ *
+ * 与 toDateInput 的区别：那个按 UTC 取日期（day/range 的排序键就是 UTC 零点），
+ * 这个按本地时区取（datetime-local 存的是用户本地的时间）。
+ * 解析失败返回空串 —— 调用方用 `|| nowDatetimeLocal()` 兜底。
+ *
+ * @param {string} iso
+ * @returns {string}
+ */
+export function toDatetimeLocal(iso) {
+  const ms = Date.parse(String(iso ?? ''))
+  if (Number.isNaN(ms)) return ''
+  const d = new Date(ms)
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+/**
  * 时间形态选择器（time_mode 下拉）。供发布/编辑表单共用。
  *
  * @param {string} [selected] 当前形态（缺省 exact）
