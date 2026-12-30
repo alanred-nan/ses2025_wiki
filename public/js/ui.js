@@ -9,6 +9,59 @@
 import { clearNicknameCache, clearToken, getDisplayName, getUser } from './api.js'
 
 // ---------------------------------------------------------------------------
+// 运行时错误兜底（V1.1：非链接按钮「点了没反应」）
+// ---------------------------------------------------------------------------
+//
+// 历史事故：news.js 引用了未导入的 toDatetimeLocal()，点「编辑」时抛
+// ReferenceError，事件回调整个中断 —— 按钮看起来毫无反应，链接式按钮
+// （<a href>）却一切正常，于是被误判成「非链接按钮坏了」。
+//
+// 两个防线：
+//   1. guardHandler：单个回调抛错不再静默吞掉，而是弹 toast 报出原因。
+//   2. 全局 error / unhandledrejection 监听：任何漏网的运行时错误
+//      也会提示，而不是让页面静默死掉。
+//
+// 注意：这只是**可见性**兜底，不替代静态检查（scripts/verify-button-interactivity.mjs）。
+
+/** 包一层：回调抛错时弹提示，并保留原始堆栈到控制台。 */
+export function guardHandler(fn) {
+  return function guarded(...args) {
+    try {
+      return fn.apply(this, args)
+    } catch (err) {
+      reportError(err, '操作失败')
+      // 不再向上抛：抛出去只会让浏览器在控制台留痕，用户侧仍然「点了没反应」
+    }
+  }
+}
+
+/** 把异常变成用户可见的提示（同时打到控制台便于排查）。 */
+export function reportError(err, prefix = '出错了') {
+  const msg = err?.message ?? String(err ?? '未知错误')
+  // eslint-disable-next-line no-console
+  console.error(`[${prefix}]`, err)
+  try {
+    toast(`${prefix}：${msg}`, 'err')
+  } catch {
+    /* toast 宿主还没挂上时忽略 */
+  }
+}
+
+let globalErrorHooked = false
+
+/** 装上全局错误监听（幂等）。 */
+export function installGlobalErrorReporter() {
+  if (globalErrorHooked) return
+  globalErrorHooked = true
+  window.addEventListener('error', (e) => {
+    reportError(e.error ?? e.message, '页面出错')
+  })
+  window.addEventListener('unhandledrejection', (e) => {
+    reportError(e.reason, '页面出错')
+  })
+}
+
+// ---------------------------------------------------------------------------
 // 安全文本
 // ---------------------------------------------------------------------------
 
@@ -35,7 +88,7 @@ export function el(tag, attrs = {}, children = []) {
     // 事件处理器必须以函数形式 addEventListener
     // （直接 setAttribute('onclick', fn) 会把函数源码当字符串写进 HTML，点了没反应）
     else if (key.startsWith('on') && typeof value === 'function') {
-      node.addEventListener(key.slice(2).toLowerCase(), value)
+      node.addEventListener(key.slice(2).toLowerCase(), guardHandler(value))
     } else node.setAttribute(key, text(value))
   }
   for (const child of children) {
@@ -72,6 +125,9 @@ let authWatcherBound = false
 export function renderNav() {
   const host = document.getElementById('nav')
   if (!host) return
+
+  // 全局错误监听（每个页面都调 renderNav，所以装一次就够）
+  installGlobalErrorReporter()
 
   // 首次渲染时挂一次全局监听（跨标签登出 / bfcache 返回）
   if (!authWatcherBound) {

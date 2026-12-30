@@ -35,7 +35,8 @@
     "verify:quota-ui": "node scripts/verify-quota-ui.mjs",
     "verify:username": "node scripts/verify-username-time-label.mjs",
     "verify:pages": "node scripts/verify-frontend-pages.mjs",
-    "verify:migration:0011": "node scripts/test-migration-0011.mjs"
+    "verify:migration:0011": "node scripts/test-migration-0011.mjs",
+    "verify:buttons": "node scripts/verify-button-interactivity.mjs"
   },
   "dependencies": {
     "dompurify": "3.5.1",
