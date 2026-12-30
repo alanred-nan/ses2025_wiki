@@ -179,8 +179,19 @@ textarea[aria-invalid='true'] {
   align-items: start;
 }
 .list-cols .item { margin: 0; }
-/* 分页条横跨两列 */
-.list-cols .pager-span { grid-column: 1 / -1; }
+/* 讨论区瀑布流（V1.2）：两列独立堆叠，矮卡片不留空隙 */
+.masonry-wrap { display: flex; gap: 12px; align-items: flex-start; }
+.masonry-col {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.masonry-col .item { margin: 0; }
+@media (max-width: 760px) {
+  .masonry-wrap { flex-direction: column; }
+}
 @media (max-width: 760px) {
   .list-cols { grid-template-columns: 1fr; }
 }

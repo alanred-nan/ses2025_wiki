@@ -383,8 +383,9 @@ async function load() {
 
     // 分页
     const totalPages = Math.max(1, Math.ceil(data.total / PAGE_LIMIT))
+    let pager = null
     if (totalPages > 1) {
-      const pager = el('div', { class: 'item-head pager-span', style: 'justify-content:center;margin-top:8px' })
+      pager = el('div', { class: 'item-head', style: 'justify-content:center;margin-top:8px' })
       const prev = el('button', { class: 'btn btn-ghost', type: 'button', text: '上一页' })
       const next = el('button', { class: 'btn btn-ghost', type: 'button', text: '下一页' })
       prev.disabled = page <= 0
@@ -400,10 +401,20 @@ async function load() {
         window.scrollTo({ top: 0, behavior: 'smooth' })
       })
       pager.append(prev, el('span', { class: 'muted', text: ` ${page + 1} / ${totalPages} ` }), next)
-      nodes.push(pager)
     }
 
-    listHost.replaceChildren(...nodes)
+    // 两列瀑布流（V1.2 反馈「自动吸附不好」）：grid 按行对齐会让矮卡片
+    // 下方留大空隙，改为 JS 左右分列 —— 每列独立堆叠，互不牵拉。
+    // 顺序按索引交替（0→左,1→右,2→左…），与原先从左到右的阅读顺序一致。
+    if (nodes.length > 0) {
+      const colA = el('div', { class: 'masonry-col' })
+      const colB = el('div', { class: 'masonry-col' })
+      nodes.forEach((n, i) => (i % 2 ? colB : colA).append(n))
+      listHost.replaceChildren(el('div', { class: 'masonry-wrap' }, [colA, colB]))
+    } else {
+      listHost.replaceChildren()
+    }
+    if (pager) listHost.append(pager)
   } catch (err) {
     listHost.replaceChildren(el('p', { class: 'muted', text: `加载失败：${err.message}` }))
     toast(err.message, 'err')
