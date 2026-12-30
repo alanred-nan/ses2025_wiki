@@ -90,7 +90,7 @@ check "read-only 提交 → 403"    "$(req POST /api/feedback "$TRO" '{"content"
 check "co-creator 提交 → 201"   "$(req POST /api/feedback "$TCO" '{"content":"请给新闻页加分页"}')" 201
 FB_ID=$(jget .feedback.id < "$BODY")
 check "返回 status=open"        "$(jget .feedback.status < "$BODY")" open
-check "返回 author_username 正确"  "$(jget .feedback.author_username < "$BODY")" "$CO_USERNAME"
+check "返回 author_nickname 正确"  "$(jget .feedback.author_nickname < "$BODY")" "$CO_USERNAME"
 check "返回 resolved_at 为 null" "$(jget .feedback.resolved_at < "$BODY")" ""
 
 check "admin 也能提交 → 201"    "$(req POST /api/feedback "$TADM" '{"content":"admin 自己提一条"}')" 201

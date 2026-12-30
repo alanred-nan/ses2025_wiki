@@ -18,6 +18,7 @@
 import { Hono } from 'hono'
 import { authorFieldsOf, requireAdmin } from './auth.js'
 import { CONTENT_TYPES, isContentType } from './rbac.js'
+import { insertRowsInChunks, selectInChunks } from './sql.js'
 
 export const contentRoutes = new Hono()
 
@@ -179,12 +180,8 @@ contentRoutes.patch('/content/:type/:id/hidden', requireAdmin, async (c) => {
   // 但那不是管理员的错 —— 静默丢弃更合理（契约 §4.8.2）。
   let validIds = []
   if (requestedIds.length > 0) {
-    const placeholders = requestedIds.map(() => '?').join(',')
-    const { results } = await c.env.DB.prepare(
-      `SELECT id FROM users WHERE id IN (${placeholders})`,
-    )
-      .bind(...requestedIds)
-      .all()
+    // ⚠️ 分块：user_ids 没有上限，一次绑完会超 D1 的 100 参数上限 → 500。
+    const results = await selectInChunks(c.env, `SELECT id FROM users WHERE id IN (__IDS__)`, requestedIds)
     const validSet = new Set(results.map((r) => r.id))
     validIds = requestedIds.filter((v) => validSet.has(v))
   }
@@ -198,12 +195,13 @@ contentRoutes.patch('/content/:type/:id/hidden', requireAdmin, async (c) => {
     .run()
 
   if (validIds.length > 0) {
-    const values = validIds.map(() => '(?, ?, ?)').join(', ')
-    await c.env.DB.prepare(
-      `INSERT INTO content_hidden_users (type, content_id, user_id) VALUES ${values}`,
+    // ⚠️ 分块插入：每行 3 个占位符，>33 个用户就会超 D1 的 100 参数上限 → 500。
+    await insertRowsInChunks(
+      c.env,
+      `INSERT INTO content_hidden_users (type, content_id, user_id) VALUES __VALUES__`,
+      validIds.map((uid) => [type, id, uid]),
+      3,
     )
-      .bind(...validIds.flatMap((uid) => [type, id, uid]))
-      .run()
   }
 
   // 回读库中真实结果（不回显请求体，丢弃了哪些 user_id 也能看出来）

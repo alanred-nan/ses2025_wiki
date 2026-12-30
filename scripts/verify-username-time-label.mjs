@@ -263,9 +263,7 @@ let newsId = null
   const r = await jreq('GET', '/api/news?limit=100', { token: aliceToken })
   const item = r.data?.news?.find((n) => n.id === newsId)
   check('列表能读回 time_label', item?.time_label, '2019年春')
-  // 插入位置功能（迁移 0008）之后，排序规则是：
-  //   有 sort_position 的排在前（按位置 ASC），其余按 time DESC, id DESC。
-  // 这段测试只造了「未定位」新闻，所以整体仍应看到 time 倒序。
+  // 排序规则（迁移 0011 起）：统一按 time DESC, id DESC。
   const times = (r.data?.news ?? []).map((n) => n.time)
   const sorted = [...times].sort().reverse()
   check('列表仍按 time DESC 排序（无定位时）', JSON.stringify(times) === JSON.stringify(sorted), true)
@@ -295,127 +293,40 @@ let newsId = null
 }
 
 // ============================================================================
-console.log('\n=== D. 词条新闻插入位置（sort_position，迁移 0008/0009）===')
+// D 段（原「词条新闻插入位置 sort_position」）已于迁移 0011 整段下线：
+//   sort_position 列被删除，功能随之移除（commit 4d9da52）。
+//   原用例仍在断言该字段 → 全部报 400/404，属**过时断言**，不是回归。
+//   故此处不再重复该段测试。
+//
+//   但下面两个小工具 E 段还要用，保留在此。
+// ============================================================================
 
-// 规则（迁移 0009 起）：sort_position = 0 → 置顶；k ≥ 1 → 插到第 k 条未定位新闻之后；
-// 未定位新闻按 time DESC, id DESC 排序。位置值与前端下拉「在第 k 条（…）之后」一一对应。
-const runTag = `位置测试${stamp}`
-const mkNews = async (body) => {
-  const r = await jreq('POST', '/api/news', { token: aliceToken, body })
-  return r
-}
+/** 建一条新闻（E 段复用）。 */
+const mkNews = async (body) => jreq('POST', '/api/news', { token: aliceToken, body })
 
-const rowA = await mkNews({ content: `${runTag}A`, time: '2019-01-01T00:00:00.000Z' })
-const rowB = await mkNews({ content: `${runTag}B`, time: '2023-01-01T00:00:00.000Z' })
-check('建立位置测试数据 A/B → 201', rowA.status === 201 && rowB.status === 201, true)
-const idA = rowA.data?.news?.id
-const idB = rowB.data?.news?.id
-
-{
-  // 迁移 0010 起：所有时间形态都可以带 sort_position（不再限于词条新闻）
-  const r = await mkNews({ content: `${runTag}精确时间带位置`, time: '2021-05-05T05:05:05.000Z', sort_position: 1 })
-  check('精确时间新闻带 sort_position 创建 → 201', r.status, 201)
-  if (r.data?.news?.id) await jreq('DELETE', `/api/news/${r.data.news.id}`, { token: aliceToken })
-}
-
-{
-  const r2 = await mkNews({ content: '位置只能是整数', time_label: '某年春', sort_position: 1.5 })
-  check('sort_position=1.5 → 400', r2.status, 400)
-  const r3 = await mkNews({ content: '位置只能是整数', time_label: '某年春', sort_position: 'abc' })
-  check('sort_position 非数字 → 400', r3.status, 400)
-  const r4 = await mkNews({ content: '位置不能为负', time_label: '某年春', sort_position: -1 })
-  check('sort_position 为负数 → 400', r4.status, 400)
-}
-
+/** 取当前可见新闻的 id 列表（E 段复用）。 */
 const listIds = async () => {
   const r = await jreq('GET', '/api/news?limit=100', { token: aliceToken })
   return (r.data?.news ?? []).map((n) => n.id)
 }
 
-let idC = null
-{
-  const r = await mkNews({
-    content: `${runTag}C`,
-    time: '2020-01-01T00:00:00.000Z',
-    time_label: '毕业典礼',
-    sort_position: 0,
-  })
-  check('词条新闻带 sort_position=0（置顶）创建 → 201', r.status, 201)
-  check('返回 sort_position=0', r.data?.news?.sort_position, 0)
-  idC = r.data?.news?.id
-}
-
-{
-  // 位置 0 = 置顶：C 排在最前（即使它自己的 time 更旧）
-  const ids = await listIds()
-  check('sort_position=0 的新闻在列表最前', ids[0], idC)
-  check('A 仍排在 B 之后（未定位按 time DESC）', ids.indexOf(idA) > ids.indexOf(idB), true)
-  const list = await jreq('GET', '/api/news?limit=100', { token: aliceToken })
-  const cRow = (list.data?.news ?? []).find((n) => n.id === idC)
-  check('列表返回 sort_position 字段', cRow?.sort_position, 0)
-  check('未定位新闻 sort_position 为 null', (list.data?.news ?? []).find((n) => n.id === idA)?.sort_position, null)
-}
-
-{
-  // 位置 1 = 插到第 1 条未定位新闻之后 → C 在未定位新闻序列的第 1 位（B）之后
-  const r = await jreq('PUT', `/api/news/${idC}`, {
-    token: aliceToken,
-    body: { content: `${runTag}C`, time: '2020-01-01T00:00:00.000Z', time_label: '毕业典礼', sort_position: 1 },
-  })
-  check('编辑 sort_position=1 → 200', r.status, 200)
-  check('返回 sort_position=1', r.data?.news?.sort_position, 1)
-
-  const list = await jreq('GET', '/api/news?limit=100', { token: aliceToken })
-  const all = list.data?.news ?? []
-  const ids = all.map((n) => n.id)
-  const cIdx = ids.indexOf(idC)
-  // 规则：位置 k = 插到第 k 条未定位新闻之后 → 位置 1 紧跟在「未定位序列」第 1 条之后，
-  // 也就是整个列表里第一条未定位新闻之后（它前面只可能有置顶新闻）。
-  const firstUnpositionedIdx = all.findIndex((n) => typeof n.sort_position !== 'number')
-  check('sort_position=1 的新闻紧跟第 1 条未定位新闻之后', cIdx, firstUnpositionedIdx + 1)
-}
-
-{
-  // 清掉时间词条：迁移 0010 起词条与位置互不依赖，位置保留、词条清空即可
-  const r2 = await jreq('PUT', `/api/news/${idC}`, {
-    token: aliceToken,
-    body: { content: `${runTag}C`, time: '2020-01-01T00:00:00.000Z', time_label: null, sort_position: 1 },
-  })
-  check('清词条但保留位置 → 200', r2.status, 200)
-  check('清词条后 sort_position 保留', r2.data?.news?.sort_position, 1)
-  check('清词条后 time_label 归 null', r2.data?.news?.time_label, null)
-
-  // 不带 sort_position 保存 → sort_position 归 null（整条覆盖语义），回到按 time 排序
-  const r3 = await jreq('PUT', `/api/news/${idC}`, {
-    token: aliceToken,
-    body: { content: `${runTag}C`, time: '2020-01-01T00:00:00.000Z', time_label: null },
-  })
-  check('不带 sort_position 保存 → 200', r3.status, 200)
-  check('不带 sort_position 后归 null', r3.data?.news?.sort_position, null)
-  const ids = await listIds()
-  check('清位置后回到按 time 排序（C 不在最前）', ids.indexOf(idC) !== 0, true)
-}
-
-{
-  // 同位置允许重名：两个 sort_position=0 都置顶，内部按 time DESC
-  const r1 = await jreq('PUT', `/api/news/${idC}`, {
-    token: aliceToken,
-    body: { content: `${runTag}C`, time: '2020-01-01T00:00:00.000Z', time_label: '毕业典礼', sort_position: 0 },
-  })
-  const r2 = await jreq('PUT', `/api/news/${idB}`, {
-    token: aliceToken,
-    body: { content: `${runTag}B`, time: '2023-01-01T00:00:00.000Z', time_label: '元旦汇演', sort_position: 0 },
-  })
-  check('两条 sort_position=0 均保存 → 200', r1.status === 200 && r2.status === 200, true)
-  const ids = await listIds()
-  check('同位置两条置顶（占前两位）', ids.indexOf(idB) < 2 && ids.indexOf(idC) < 2, true)
-}
-
-// 清理 D 段测试数据
-{
-  for (const id of [idA, idB, idC]) {
-    if (id) await jreq('DELETE', `/api/news/${id}`, { token: aliceToken })
+/**
+ * 拉取**全部**可见新闻（翻页）。
+ *
+ * 只拉一页会漏：本测试造的新闻时间是 2021 年，而库里其它新闻更新，
+ * 累积到超过 100 条后，测试数据就被挤出「最新 100 条」的窗口 → 断言假失败。
+ * 接口单页上限 100，这里按 offset 翻页取全量。
+ */
+const fetchAllNews = async () => {
+  const all = []
+  for (let offset = 0; ; offset += 100) {
+    const r = await jreq('GET', `/api/news?limit=100&offset=${offset}`, { token: aliceToken })
+    const rows = r.data?.news ?? []
+    all.push(...rows)
+    if (rows.length < 100) break
+    if (offset > 5000) break
   }
+  return all
 }
 
 // ============================================================================
@@ -454,8 +365,7 @@ const eIds = []
   //    而不是按结束日 2021-03-05 出现在 2021-05-05 之前。这里用一个头一天更晚的 day 做对照。
   const later = await mkNews({ content: tagged('头一天更晚的单天'), time_mode: 'day', time: '2021-03-02' })
   if (later.data?.news?.id) eIds.push(later.data.news.id)
-  const list = await jreq('GET', '/api/news?limit=100', { token: aliceToken })
-  const rows = (list.data?.news ?? []).filter((n) => String(n.content).startsWith(`[模糊时间测试${stamp}]`))
+  const rows = (await fetchAllNews()).filter((n) => String(n.content).startsWith(`[模糊时间测试${stamp}]`))
   const ids = rows.map((n) => n.id)
   const rangeId = eIds[1]
   const laterId = later.data?.news?.id
@@ -518,24 +428,12 @@ const eIds = []
     check('改形态后 range_end 保存', r.data?.news?.range_end, '2021-05-09')
     check('改形态后 time 按头一天归一', r.data?.news?.time, '2021-05-05T00:00:00.000Z')
   }
-  // 区间新闻可以指定插入位置（迁移 0010 起所有形态都可以）
-  const rangeTarget = eIds[1]
-  if (rangeTarget) {
-    const r = await jreq('PUT', `/api/news/${rangeTarget}`, {
-      token: aliceToken,
-      body: { content: tagged('区间置顶'), time_mode: 'range', time: '2021-03-01', range_end: '2021-03-05', sort_position: 0 },
-    })
-    check('range 新闻带 sort_position=0 → 200', r.status, 200)
-    check('range 新闻 sort_position 保存', r.data?.news?.sort_position, 0)
-    const ids = await listIds()
-    check('range 置顶新闻在列表最前', ids[0], rangeTarget)
-  }
+  // 注：插入位置（sort_position）功能已在迁移 0011 下线，此处不再断言。
 }
 
 {
   // 7) 列表接口返回 time_mode / range_end 字段（旧数据默认 exact）
-  const list = await jreq('GET', '/api/news?limit=100', { token: aliceToken })
-  const rows = list.data?.news ?? []
+  const rows = await fetchAllNews()
   check('列表每条都有 time_mode', rows.every((n) => typeof n.time_mode === 'string'), true)
   check('旧数据 time_mode 默认 exact', rows.some((n) => n.time_mode === 'exact'), true)
   const rangeRow = rows.find((n) => n.time_mode === 'range')

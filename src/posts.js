@@ -24,6 +24,7 @@ import {
   requireAdmin,
   requireAuth,
 } from './auth.js'
+import { selectInChunks } from './sql.js'
 
 // ---------------------------------------------------------------------------
 // 常量
@@ -157,32 +158,37 @@ function groupHiddenUsers(rows) {
   return map
 }
 
-/** 查询指定帖子集合的定向隐藏名单（仅 admin 需要）。 */
+/**
+ * 查询指定帖子集合的定向隐藏名单（仅 admin 需要）。
+ *
+ * ⚠️ 分块：postIds 最多 100 条，再加绑定参数会超 D1 的 100 参数上限 → 500。
+ */
 async function loadPostHiddenUsers(env, postIds) {
   if (postIds.length === 0) return new Map()
-  const placeholders = postIds.map(() => '?').join(',')
-  const { results } = await env.DB.prepare(
+  const results = await selectInChunks(
+    env,
     `SELECT post_id AS target_id, user_id FROM post_hidden_users
-      WHERE post_id IN (${placeholders})
+      WHERE post_id IN (__IDS__)
       ORDER BY user_id`,
+    postIds,
   )
-    .bind(...postIds)
-    .all()
-  return groupHiddenUsers(results ?? [])
+  return groupHiddenUsers(results)
 }
 
-/** 查询指定回复集合的定向隐藏名单（仅 admin 需要）。 */
+/**
+ * 查询指定回复集合的定向隐藏名单（仅 admin 需要）。
+ * ⚠️ 分块：回复数无上限（100 条帖可带几百条回复），必须切块。
+ */
 async function loadReplyHiddenUsers(env, replyIds) {
   if (replyIds.length === 0) return new Map()
-  const placeholders = replyIds.map(() => '?').join(',')
-  const { results } = await env.DB.prepare(
+  const results = await selectInChunks(
+    env,
     `SELECT reply_id AS target_id, user_id FROM reply_hidden_users
-      WHERE reply_id IN (${placeholders})
+      WHERE reply_id IN (__IDS__)
       ORDER BY user_id`,
+    replyIds,
   )
-    .bind(...replyIds)
-    .all()
-  return groupHiddenUsers(results ?? [])
+  return groupHiddenUsers(results)
 }
 
 /**
@@ -202,16 +208,14 @@ function readUserIds(value) {
   return { value: ids }
 }
 
-/** 只保留真实存在的 user id（防止指向不存在用户）。 */
+/**
+ * 只保留真实存在的 user id（防止指向不存在用户）。
+ * ⚠️ 分块：入参上限 500 个 id，一次绑完会超 D1 的 100 参数上限 → 500。
+ */
 async function filterExistingUserIds(env, ids) {
   if (ids.length === 0) return []
-  const placeholders = ids.map(() => '?').join(',')
-  const { results } = await env.DB.prepare(
-    `SELECT id FROM users WHERE id IN (${placeholders})`,
-  )
-    .bind(...ids)
-    .all()
-  const existing = new Set((results ?? []).map((r) => r.id))
+  const results = await selectInChunks(env, `SELECT id FROM users WHERE id IN (__IDS__)`, ids)
+  const existing = new Set(results.map((r) => r.id))
   return ids.filter((id) => existing.has(id))
 }
 
@@ -284,15 +288,18 @@ postsRoutes.get('/posts', async (c) => {
          ${guest ? '' : 'AND r.id NOT IN (SELECT reply_id FROM reply_hidden_users WHERE user_id = ?)'}`
     const replyBinds = guest || admin ? [] : [user.id]
 
-    const { results: replyRows } = await c.env.DB.prepare(
+    // ⚠️ 分块查询：ids 最多 100 个，再加 replyBinds 的 1 个 user_id
+    //    = 101 个绑定参数 → 超 D1 的 100 上限 → 整页 500（真实踩过）。
+    const replyRows = await selectInChunks(
+      c.env,
       `SELECT r.id, r.post_id, r.user_id, u.username AS author_username, u.nickname AS author_nickname, r.content, r.is_hidden, r.created_at
          FROM post_replies r
          JOIN users u ON u.id = r.user_id
-        WHERE r.post_id IN (${placeholders}) ${replyWhere}
+        WHERE r.post_id IN (__IDS__) ${replyWhere}
         ORDER BY r.created_at ASC, r.id ASC`,
+      ids,
+      { extraBinds: replyBinds },
     )
-      .bind(...ids, ...replyBinds)
-      .all()
 
     repliesByPost = replyRows.reduce((map, row) => {
       const list = map.get(row.post_id) ?? []

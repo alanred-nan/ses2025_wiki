@@ -140,7 +140,26 @@ check "讨论区：有 author_nickname" "$(req GET '/api/posts?limit=100' "" >/d
 
 echo
 echo "--- 6. 管理页用户列表用 username ---"
-req GET '/api/admin/users?limit=100' "$TADM" >/dev/null
+# 服务端把 limit 上限收在 100，测试账号又会随回归累积到列表深处，
+# 只取第一页会「查不到该用户 → 误判字段缺失」。这里翻页取全量。
+: > /tmp/nk_users.json
+_offset=0
+while : ; do
+  req GET "/api/admin/users?limit=100&offset=$_offset" "$TADM" >/dev/null
+  cat "$BODY" >> /tmp/nk_users.json
+  _got=$(node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{console.log(JSON.parse(s).users.length)}catch{console.log(0)}})" < "$BODY")
+  [ "$_got" -lt 100 ] && break
+  _offset=$((_offset + 100))
+  [ "$_offset" -gt 5000 ] && break
+done
+node -e "
+const fs=require('fs');
+const chunks=fs.readFileSync('/tmp/nk_users.json','utf8').split(/(?<=\})\s*(?=\{)/);
+const users=[];
+for(const c of chunks){ try{ const o=JSON.parse(c); if(Array.isArray(o.users)) users.push(...o.users); }catch{} }
+fs.writeFileSync('/tmp/nk_users_flat.json', JSON.stringify({users}));
+"
+cp /tmp/nk_users_flat.json "$BODY"
 check "管理页用户列表：含 username" "$(node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const o=JSON.parse(s);const u=o.users.find(x=>x.username==='nk-a-$TAG');console.log(u&&('username' in u)?'yes':'no')})" < "$BODY")" yes
 check "管理页用户列表：无 email" "$(node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const o=JSON.parse(s);const u=o.users.find(x=>x.username==='nk-a-$TAG');console.log(u&&('email' in u)?'yes':'no')})" < "$BODY")" no
 

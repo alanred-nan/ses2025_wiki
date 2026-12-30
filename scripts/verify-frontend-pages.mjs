@@ -69,7 +69,8 @@ for (const p of ['/js/login.js', '/js/signup.js', '/js/news.js', '/js/home.js', 
 
 {
   const r = await get('/js/news.js')
-  check('news.js 有时间方式下拉', r.html.includes('自定义词条'), true)
+  check('news.js 有时间方式下拉', r.html.includes('时间方式'), true)
+  check('news.js 有时间词条输入框', r.html.includes('时间词条'), true)
   check('news.js 提交 time_label', r.html.includes('time_label'), true)
 }
 

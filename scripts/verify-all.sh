@@ -26,7 +26,12 @@ run_suite() { # run_suite <显示名> <命令...>
   #   "=== 结果：通过 45 条，失败 0 条 ==="   （sh 套件）
   #   "PASS=29 FAIL=0"                      （早期 sh 套件）
   #   "=== 通过 15，失败 0 ==="              （node 套件）
-  line=$(echo "$out" | grep -oE '(通过 [0-9]+( 条)?，失败 [0-9]+( 条)?|PASS=[0-9]+ FAIL=[0-9]+)' | tail -1)
+  # 三种结果格式：
+  #   "=== 结果：通过 45 条，失败 0 条 ==="   （sh 套件）
+  #   "PASS=29 FAIL=0"                       （早期 sh 套件）
+  #   "=== 通过 15，失败 0 ==="               （node 套件）
+  #   "结果：85 条通过，0 条失败"              （node 套件另一种措辞）
+  line=$(echo "$out" | grep -oE '(通过 [0-9]+( 条)?，失败 [0-9]+( 条)?|[0-9]+ 条通过，[0-9]+ 条失败|通过 [0-9]+ / 失败 [0-9]+|PASS=[0-9]+ FAIL=[0-9]+)' | tail -1)
   if [ -z "$line" ]; then
     echo "  ⚠️  未解析到结果，原样输出尾部："
     echo "$out" | tail -5
@@ -36,8 +41,9 @@ run_suite() { # run_suite <显示名> <命令...>
   fi
 
   local p f
-  p=$(echo "$line" | grep -oE '(通过|PASS=)[ ]?[0-9]+' | grep -oE '[0-9]+')
-  f=$(echo "$line" | grep -oE '(失败|FAIL=)[ ]?[0-9]+' | grep -oE '[0-9]+')
+  # 兼容 "85 条通过" / "通过 85 条" / "PASS=85" 三种写法
+  p=$(echo "$line" | grep -oE '([0-9]+ 条通过|通过 [0-9]+( 条)?|PASS=[0-9]+)' | grep -oE '[0-9]+' | head -1)
+  f=$(echo "$line" | grep -oE '([0-9]+ 条失败|失败 [0-9]+( 条)?|FAIL=[0-9]+)' | grep -oE '[0-9]+' | head -1)
   echo "$out" | grep -E '❌' || true
   printf '  %s\n' "$line"
 
@@ -63,6 +69,8 @@ run_suite "W4 Wiki"                 bash scripts/verify-w4-wiki.sh
 run_suite "W6 定向隐藏"             bash scripts/verify-w6-targeted-hide.sh
 run_suite "W6 删除"                 bash scripts/verify-w6-delete.sh
 run_suite "XSS 用例集"              node scripts/verify-xss.mjs
+run_suite "按钮可交互性(V1.1)"       node scripts/verify-button-interactivity.mjs
+run_suite "D1 参数上限(V1.1)"       bash scripts/verify-d1-param-limit.sh
 
 printf '\n════════ 总计：通过 %s，失败 %s ════════\n' "$TOTAL_PASS" "$TOTAL_FAIL"
 if [ -n "$FAILED_SUITES" ]; then
