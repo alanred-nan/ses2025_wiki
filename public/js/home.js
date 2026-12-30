@@ -59,7 +59,7 @@ async function loadNews() {
       )
       return
     }
-    listHost.replaceChildren(...data.news.slice(0, 10).map(newsItem))
+    listHost.replaceChildren(...data.news.slice(0, 5).map(newsItem))
   } catch (err) {
     listHost.replaceChildren(el('p', { class: 'muted', text: `加载失败：${err.message}` }))
   }
