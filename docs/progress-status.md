@@ -137,6 +137,43 @@
 
 ---
 
+## 5. 近期计划（V1.x）
+
+| 版本 | 内容 | 状态 |
+|---|---|---|
+| **V1.1** | 修复「新闻等栏目非链接按钮无法交互（如新闻编辑键）」 | ✅ 代码已修复并提交（`92134bd` / `2ed3d71` / `ac57e58`），**⏳ 待部署** |
+| V1.2 | 主页上方加鸣谢框 | ⬜ 未开始 |
+| V1.3 | 纪传页面加到 ses2025_wiki.bkyjx.top 的链接 | ⬜ 未开始 |
+
+### V1.1 详情
+
+**症状**：点新闻的「编辑」等**非链接式按钮**毫无反应；而 `<a href>` 式按钮一切正常。
+
+**根因（两层）**：
+
+1. `news.js` 引用了未导入的 `toDatetimeLocal()`（`92134bd` 已修）→ 回调抛
+   `ReferenceError`，浏览器把它吞掉 → 按钮成为死按钮。链接式按钮不走回调，
+   所以「只有非链接按钮坏」是这个 bug 最迷惑的特征。
+2. 顺带查出的 **D1 绑定参数上限**（`ac57e58` 已修）：D1 每条语句最多绑 100 个
+   参数，而代码到处用 `WHERE id IN (?,?,…)`。`GET /api/posts?limit=100` 时
+   「100 个 post_id + 1 个 user_id」= 101 → **已登录非 admin 用户整页 500**
+   （匿名与 admin 正常，更像随机故障）。同类隐患共 6 处，已全部改为分块查询。
+
+**新增防线**：
+
+- `scripts/verify-button-interactivity.mjs`（24 条）：静态扫「调用了但本文件既没
+  导入也没声明」的函数名 + jsdom 逐页点遍所有按钮 + 专项验证「新闻编辑能点出
+  表单」。已验证能精确捕获原始 bug。
+- `scripts/verify-d1-param-limit.sh`（8 条）：三种身份 × limit=100、回复完整性、
+  120/150 个隐藏 id 的写入。已验证回退代码后报 6 条错。
+- `ui.js` 加了错误可见化：回调抛错不再静默中断，改为弹 toast 报出原因；
+  另有全局 `error` / `unhandledrejection` 监听。
+
+**⏳ 待人工完成**：线上仍是修复前的构建（线上 `/js/ui.js` 无 `toDatetimeLocal`
+导出）。需 Cloudflare API Token 执行 `npm run deploy` 才生效。
+
+---
+
 ## 5. 下一步
 
 ### 5.1 W1/W3 收尾（可选，均可顺延）
@@ -261,6 +298,9 @@ bash scripts/verify-w4-wiki.sh     # W4 越权验收
 node scripts/verify-xss.mjs        # W4 XSS 用例集
 bash scripts/verify-w7-feedback.sh # W7 反馈验收（45 条）
 bash scripts/verify-w7-visibility.sh # W7 可见性验收（43 条）
+npm run verify:buttons            # V1.1 按钮可交互性（24 条，无需 dev）
+npm run verify:d1-params          # V1.1 D1 参数上限（8 条，需 dev）
+bash scripts/verify-all.sh        # 全量回归（565 条）
 ```
 
 > Windows 本地跑 Wrangler 时若报 `CreateDirectory: 拒绝访问 (miniflare-email-store)`，把 `TMPDIR`/`TMP`/`TEMP` 指到项目内的临时目录即可（见 `scripts/_testenv.sh`）。
